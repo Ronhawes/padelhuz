@@ -474,6 +474,8 @@ a.pill { color: #fff; text-decoration: none; }
               color: #fff; font-weight: 700; cursor: pointer; font-family: inherit; }
 .cat { font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px;
        background: rgba(255,255,255,.12); margin-left: 8px; text-transform: uppercase; }
+.kind { display: inline-flex; margin-bottom: 22px; }
+.tour-page table.gt tr.top td { background: #fff8dc; }
 @media (max-width: 800px) {
   .panel { grid-template-columns: 1fr; }
   .panel { padding: 32px 4vw; }
@@ -487,6 +489,14 @@ a.pill { color: #fff; text-decoration: none; }
       .wrap { padding-top: 130px; }
       .tour-page .wrap { padding-top: 130px; }
     }
+    /* ===== Members ===== */
+    .members { background: #2a2a35; padding: 34px 6vw; }
+    .members h2 { margin: 0 0 18px; font-size: 20px; color: #fff; }
+    .m-list { display: flex; flex-wrap: wrap; gap: 18px 22px; }
+    .member { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 78px; }
+    .member .avatar { width: 56px; height: 56px; font-size: 22px; }
+    .member span.m-name { font-size: 13px; color: #ddd; text-align: center; max-width: 100%;
+                          overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     /* ===== Footer ===== */
     .site-footer { background: #22222c; padding: 34px 6vw 26px; margin-top: 0; }
     .f-top { display: flex; align-items: center; gap: 22px; padding-bottom: 22px;
@@ -527,6 +537,21 @@ a.pill { color: #fff; text-decoration: none; }
     </div>
   </nav>
   {% block content %}{% endblock %}
+  {% set member_list = members() %}
+  {% if member_list %}
+  <section class="members">
+    <h2>Members</h2>
+    <div class="m-list">
+      {% for m in member_list %}
+      <div class="member">
+        {% if m.has_avatar %}<img class="avatar" src="{{ url_for('user_avatar', uid=m.id, v=m.avatar_v) }}" alt="" loading="lazy">
+        {% else %}<span class="avatar">{{ m.name[:1]|upper }}</span>{% endif %}
+        <span class="m-name" title="{{ m.name }}">{{ m.name }}</span>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
   <footer class="site-footer">
     <div class="f-top">
       <a class="f-brand" href="{{ url_for('dashboard') }}">Padel<span>Huz</span></a>

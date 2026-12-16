@@ -95,7 +95,17 @@ def inject_globals():
                 avatar_v=session.get("avatar_v", 0),
                 current_url=request.path + ("?" + qs if qs else ""),
                 auth_open=auth if auth in ("login", "signup") else "",
-                year=today().year)
+                year=today().year, members=get_members)
+
+
+def get_members():
+    """Accounts for the members strip above the footer: id, display name and
+    photo version only (never emails). Called from the template, so the query
+    only runs on pages that render the strip."""
+    return fetch_all(
+        "SELECT id, COALESCE(NULLIF(name, ''), 'Player') AS name, "
+        "avatar IS NOT NULL AS has_avatar, COALESCE(avatar_v, 0) AS avatar_v "
+        "FROM app_users ORDER BY id DESC LIMIT 60")
 
 
 def safe_next(url):
@@ -111,21 +121,22 @@ def back_to(url, view, msg):
 
 
 def get_featured():
-    """Tournament to feature: from 3 days before its start until it ends,
-    otherwise the next one, otherwise the most recent."""
+    """Tournament (not Americano) to feature: from 3 days before its start
+    until it ends, otherwise the next one, otherwise the most recent."""
     t = today()
     rows = fetch_all(
-        "SELECT * FROM tournaments "
-        "WHERE %s BETWEEN start_date - 3 AND end_date "
+        "SELECT * FROM tournaments WHERE kind = 'tournament' "
+        "AND %s BETWEEN start_date - 3 AND end_date "
         "ORDER BY start_date LIMIT 1", (t,))
     if rows:
         return rows[0], ("live" if rows[0]["start_date"] <= t else "soon")
     rows = fetch_all(
-        "SELECT * FROM tournaments WHERE start_date > %s "
+        "SELECT * FROM tournaments WHERE kind = 'tournament' AND start_date > %s "
         "ORDER BY start_date LIMIT 1", (t,))
     if rows:
         return rows[0], "next"
-    rows = fetch_all("SELECT * FROM tournaments ORDER BY start_date DESC LIMIT 1")
+    rows = fetch_all("SELECT * FROM tournaments WHERE kind = 'tournament' "
+                     "ORDER BY start_date DESC LIMIT 1")
     if rows:
         return rows[0], "past"
     return None, None
@@ -296,17 +307,29 @@ except psycopg2.Error as e:
 
 
 # ---------- public pages ----------
+KINDS = {"tournament": "tournaments", "americano": "americanos"}
+
+
 @app.route("/")
 def dashboard():
+    kind = request.args.get("k", "tournament")
+    if kind not in KINDS:
+        kind = "tournament"
     tour, phase = get_featured()
     days_until = (tour["start_date"] - today()).days if tour else None
-    upcoming = fetch_all(
-        "SELECT * FROM tournaments WHERE start_date > %s AND id <> %s "
-        "ORDER BY start_date LIMIT 12",
-        (today(), tour["id"] if tour else 0))
+    if kind == "americano":
+        # an Americano happening today belongs in the "upcoming" row
+        upcoming = fetch_all(
+            "SELECT * FROM tournaments WHERE kind = 'americano' "
+            "AND end_date >= %s ORDER BY start_date LIMIT 12", (today(),))
+    else:
+        upcoming = fetch_all(
+            "SELECT * FROM tournaments WHERE kind = %s AND start_date > %s "
+            "AND id <> %s ORDER BY start_date LIMIT 12",
+            (kind, today(), tour["id"] if tour else 0))
     past = fetch_all(
-        "SELECT * FROM tournaments WHERE end_date < %s "
-        "ORDER BY end_date DESC LIMIT 12", (today(),))
+        "SELECT * FROM tournaments WHERE kind = %s AND end_date < %s "
+        "ORDER BY end_date DESC LIMIT 12", (kind, today()))
     comments = fetch_all(
         "SELECT name, body, created_at FROM comments "
         "ORDER BY created_at DESC LIMIT 20")
@@ -315,7 +338,8 @@ def dashboard():
     return render_template("dashboard.html", active="home", tour=tour,
                            phase=phase, days_until=days_until,
                            upcoming=upcoming, past=past, comments=comments,
-                           my_rank=my_rank, fan=fan, today=today())
+                           my_rank=my_rank, fan=fan, today=today(),
+                           kind=kind, kind_label=KINDS[kind])
 
 
 @app.route("/search")
@@ -507,11 +531,65 @@ def results_level(tour, lid):
                            podium=final_podium(final))
 
 
+RULES_AM = ("Americano · partners change every round · every point your team "
+            "wins counts for you · ranked by total points")
+
+
+def americano_view(tour):
+    levels = fetch_all(
+        "SELECT l.*, "
+        "(SELECT count(*) FROM americano_players p WHERE p.level_id = l.id) AS players, "
+        "(SELECT count(*) FROM americano_matches m WHERE m.level_id = l.id "
+        "   AND m.score_a IS NOT NULL) AS done, "
+        "(SELECT count(*) FROM americano_matches m WHERE m.level_id = l.id) AS total "
+        "FROM levels l WHERE l.tournament_id = %s ORDER BY l.sort_order", (tour["id"],))
+    for i, l in enumerate(levels):
+        l["color"] = LEVEL_COLORS[i % len(LEVEL_COLORS)]
+
+    level_id = request.args.get("l", type=int)
+    view = request.args.get("v", "board")
+    if view not in ("board", "rounds"):
+        view = "board"
+    current = next((l for l in levels if l["id"] == level_id), None)
+
+    board, rounds = [], []
+    if current:
+        board = fetch_all(
+            "SELECT p.id, p.name, count(m.id) AS played, "
+            "COALESCE(sum(CASE WHEN p.id IN (m.a1, m.a2) THEN m.score_a "
+            "                  ELSE m.score_b END), 0) AS points, "
+            "count(*) FILTER (WHERE (p.id IN (m.a1, m.a2) AND m.score_a > m.score_b) "
+            "   OR (p.id IN (m.b1, m.b2) AND m.score_b > m.score_a)) AS wins "
+            "FROM americano_players p "
+            "LEFT JOIN americano_matches m ON m.level_id = p.level_id "
+            "  AND p.id IN (m.a1, m.a2, m.b1, m.b2) AND m.score_a IS NOT NULL "
+            "WHERE p.level_id = %s GROUP BY p.id, p.name "
+            "ORDER BY points DESC, wins DESC, p.name", (current["id"],))
+        last_pts, last_rank = None, 0
+        for i, r in enumerate(board, 1):      # equal points share a rank
+            if r["points"] != last_pts:
+                last_rank, last_pts = i, r["points"]
+            r["rank"] = last_rank
+
+        by_round = {}
+        for m in fetch_all(
+                "SELECT * FROM americano_match_details WHERE level_id = %s "
+                "ORDER BY round_no, court, id", (current["id"],)):
+            by_round.setdefault(m["round_no"], []).append(m)
+        rounds = list(by_round.items())
+
+    return render_template("americano.html", active="home", tour=tour,
+                           levels=levels, current=current, view=view,
+                           board=board, rounds=rounds, rules=RULES_AM)
+
+
 @app.route("/tournament/<int:tid>")
 def tournament(tid):
     rows = fetch_all("SELECT * FROM tournaments WHERE id = %s", (tid,))
     if not rows:
         abort(404)
+    if rows[0]["kind"] == "americano":
+        return americano_view(rows[0])
 
     levels = fetch_all(
         "SELECT l.*, "
@@ -653,6 +731,20 @@ def my_avatar():
         abort(404)
     resp = Response(a[0], mimetype=a[1])
     resp.headers["Cache-Control"] = "private, max-age=31536000"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    return resp
+
+
+@app.route("/avatar/<int:uid>")
+def user_avatar(uid):
+    """Public profile photo for the members strip, looked up by account id."""
+    rows = fetch_all("SELECT avatar, avatar_type FROM app_users "
+                     "WHERE id = %s AND avatar IS NOT NULL", (uid,))
+    if not rows:
+        abort(404)
+    resp = Response(bytes(rows[0]["avatar"]), mimetype=rows[0]["avatar_type"])
+    # URLs carry ?v=avatar_v, so a new photo gets a new URL
+    resp.headers["Cache-Control"] = "public, max-age=31536000"
     resp.headers["X-Content-Type-Options"] = "nosniff"
     return resp
 

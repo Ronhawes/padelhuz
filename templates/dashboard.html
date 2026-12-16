@@ -52,6 +52,12 @@
 </section>
 
 <div class="rows">
+  <section class="row-section" id="events">
+    <div class="seg kind">
+      <a href="{{ url_for('dashboard', k='tournament') }}#events" class="{{ 'active' if kind == 'tournament' }}">Tournaments</a>
+      <a href="{{ url_for('dashboard', k='americano') }}#events" class="{{ 'active' if kind == 'americano' }}">Americanos</a>
+    </div>
+  </section>
   {% if user %}
   <section class="row-section">
     <h2 class="row-title">Your ranking</h2>
@@ -91,24 +97,24 @@
   </section>
 
   <section class="row-section">
-    <h2 class="row-title">Upcoming tournaments</h2>
+    <h2 class="row-title">Upcoming {{ kind_label }}</h2>
     {% if upcoming %}
     <div class="row">
       {% for t in upcoming %}{{ poster(t, fmt_range(t.start_date, t.end_date)) }}{% endfor %}
     </div>
     {% else %}
-    <p class="row-empty">No upcoming tournaments announced yet.</p>
+    <p class="row-empty">No upcoming {{ kind_label }} announced yet.</p>
     {% endif %}
   </section>
 
   <section class="row-section">
-    <h2 class="row-title">Past tournaments</h2>
+    <h2 class="row-title">Past {{ kind_label }}</h2>
     {% if past %}
     <div class="row">
       {% for t in past %}{{ poster(t, fmt_range(t.start_date, t.end_date)) }}{% endfor %}
     </div>
     {% else %}
-    <p class="row-empty">No past tournaments yet.</p>
+    <p class="row-empty">No past {{ kind_label }} yet.</p>
     {% endif %}
   </section>
 </div>

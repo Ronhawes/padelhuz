@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="tour-page">
+<div class="wrap tour">
+  <a class="pill" href="{{ url_for('dashboard', k='americano') }}#events">← All Americanos</a>
+
+  <div class="chips">
+    {% for l in levels %}
+    <a class="chip {{ 'active' if current and l.id == current.id }}" style="--dot: {{ l.color }}"
+       href="{{ url_for('tournament', tid=tour.id, l=l.id) }}"><i></i>{{ l.name }}</a>
+    {% endfor %}
+  </div>
+
+  {% if not current %}
+    <h1>{{ tour.name }}</h1>
+    <p class="sub">{{ fmt_range(tour.start_date, tour.end_date) }}{% if tour.venue %} · {{ tour.venue }}{% endif %}</p>
+    {% if tour.description %}<p class="muted">{{ tour.description }}</p>{% endif %}
+    <div class="cards">
+      {% for l in levels %}
+      <a class="card" href="{{ url_for('tournament', tid=tour.id, l=l.id) }}">
+        <div class="card-date" style="color: {{ l.color }}">● CATEGORY</div>
+        <h3>{{ l.name }}</h3>
+        <p>{{ l.players }} players · {{ l.done }}/{{ l.total }} matches played</p>
+      </a>
+      {% endfor %}
+    </div>
+
+  {% else %}
+    <div class="lvl-head">
+      <div>
+        <h1>{{ tour.name }} · {{ current.name }}</h1>
+        <div class="rules">{{ rules }}</div>
+      </div>
+      <div class="seg">
+        <a href="{{ url_for('tournament', tid=tour.id, l=current.id, v='board') }}" class="{{ 'active' if view == 'board' }}">Leaderboard</a>
+        <a href="{{ url_for('tournament', tid=tour.id, l=current.id, v='rounds') }}" class="{{ 'active' if view == 'rounds' }}">Rounds</a>
+      </div>
+    </div>
+
+    {% if not board %}
+      <p class="muted">No players have been added to this category yet.</p>
+
+    {% elif view == 'board' %}
+    <div class="gcard" style="margin-top: 18px">
+      <table class="gt">
+        <thead><tr><th>#</th><th>Player</th><th>P</th><th>W</th><th class="w">Points</th></tr></thead>
+        <tbody>
+          {% for r in board %}
+          <tr class="{{ 'top' if r.rank == 1 and r.played > 0 }}">
+            <td>{{ r.rank }}</td><td class="pair">{{ r.name }}</td>
+            <td>{{ r.played }}</td><td>{{ r.wins }}</td><td class="w">{{ r.points }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="legend">P = matches played · W = matches won · Points = total games won across all rounds. Equal points share a rank.</p>
+
+    {% else %}
+      {% for rn, items in rounds %}
+      <div class="day">Round {{ rn }}</div>
+      {% for m in items %}
+      <div class="match">
+        <div class="m-info">
+          <div class="m-teams">{{ m.a1_name }} / {{ m.a2_name }} <span>vs</span> {{ m.b1_name }} / {{ m.b2_name }}</div>
+          {% if m.court %}<div class="m-sub">{{ m.court }}</div>{% endif %}
+        </div>
+        <div>
+          {% if m.score_a is not none %}<span class="score">{{ m.score_a }} - {{ m.score_b }}</span>
+          {% else %}<span class="badge">Upcoming</span>{% endif %}
+        </div>
+      </div>
+      {% endfor %}
+      {% else %}
+      <p class="muted" style="margin-top: 24px">No rounds have been scheduled yet.</p>
+      {% endfor %}
+    {% endif %}
+  {% endif %}
+</div>
+</div>
+{% endblock %}
