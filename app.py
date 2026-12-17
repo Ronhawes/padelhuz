@@ -17,7 +17,8 @@ from db import (auto_link, check_login_email, create_user, delete_account,
                 ensure_profile_columns, fetch_all, get_avatar, get_my_ranking,
                 get_user, google_user, link_ranking, run, search_rankings,
                 set_avatar, unlink_ranking, update_profile, username_taken)
-from draw import group_standings, score_winner, tournament_standings
+from draw import group_standings, parse_score, score_winner, tournament_standings
+from kpf import BACK_STAGES, STAGES
 
 app = Flask(__name__)
 app.secret_key = os.environ["SECRET_KEY"]
@@ -324,9 +325,10 @@ def dashboard():
             "AND end_date >= %s ORDER BY start_date LIMIT 12", (today(),))
     else:
         upcoming = fetch_all(
-            "SELECT * FROM tournaments WHERE kind = %s AND start_date > %s "
-            "AND id <> %s ORDER BY start_date LIMIT 12",
-            (kind, today(), tour["id"] if tour else 0))
+            # includes the featured tournament, even once it has started
+            "SELECT * FROM tournaments WHERE kind = %s "
+            "AND (start_date > %s OR id = %s) ORDER BY start_date LIMIT 12",
+            (kind, today(), tour["id"] if tour and phase != "past" else 0))
     past = fetch_all(
         "SELECT * FROM tournaments WHERE kind = %s AND end_date < %s "
         "ORDER BY end_date DESC LIMIT 12", (kind, today()))
@@ -583,6 +585,62 @@ def americano_view(tour):
                            board=board, rounds=rounds, rules=RULES_AM)
 
 
+KPF_TITLES = {"R32": "Round of 32", "R16": "Round of 16", "QF": "Quarter-finals",
+              "SF": "Semi-finals", "F": "Final"}
+KPF_RULES = ("Best of three sets · star point scoring · a super tie-break replaces "
+             "the third set at one set each · same format in the Main and Back Draw")
+
+
+def kpf_view(tour):
+    levels = fetch_all(
+        "SELECT l.*, "
+        "(SELECT count(*) FROM teams t WHERE t.level_id = l.id) AS teams, "
+        "(SELECT count(*) FROM matches m WHERE m.level_id = l.id "
+        "   AND m.status = 'finished') AS done, "
+        "(SELECT count(*) FROM matches m WHERE m.level_id = l.id "
+        "   AND m.status IN ('scheduled', 'live', 'finished')) AS total "
+        "FROM levels l WHERE l.tournament_id = %s ORDER BY l.sort_order", (tour["id"],))
+    for l in levels:
+        l["color"] = "#ec4899" if l["name"].startswith("F") else "#3b82f6"
+
+    level_id = request.args.get("l", type=int)
+    view = request.args.get("v", "main")
+    if view not in ("main", "back"):
+        view = "main"
+    current = next((l for l in levels if l["id"] == level_id), None)
+    plan = fetch_all("SELECT * FROM tournament_plan WHERE tournament_id = %s "
+                     "ORDER BY sort_order", (tour["id"],))
+
+    cols, champion = [], None
+    if current:
+        stages = STAGES if view == "main" else BACK_STAGES
+        by = {s: [] for s in stages}
+        for m in fetch_all(
+                "SELECT * FROM match_details WHERE level_id = %s AND draw = %s "
+                "AND stage IN ('R32','R16','QF','SF','F')", (current["id"], view)):
+            if m["status"] == "void" or (m["team1"] == "Bye" and m["team2"] == "Bye"):
+                continue
+            if m["scheduled_at"]:
+                localize(m)
+            else:
+                m["when"] = "Time TBC"
+            if m["status"] == "finished":
+                s1, s2, g1, g2 = parse_score(m["score"])
+                m["w1"], m["w2"] = (s1, g1) > (s2, g2), (s2, g2) > (s1, g1)
+            by[m["stage"]].append(m)
+        for s in stages:
+            by[s].sort(key=lambda m: int(m["slot"].split("-")[1]))
+            if by[s]:
+                cols.append((KPF_TITLES[s], by[s]))
+        final = by["F"][0] if by["F"] else None
+        if final and final["status"] == "finished":
+            champion = final["team1"] if final["w1"] else final["team2"]
+
+    return render_template("kpf.html", active="schedule", tour=tour, levels=levels,
+                           current=current, view=view, cols=cols, champion=champion,
+                           plan=plan, rules=KPF_RULES)
+
+
 @app.route("/tournament/<int:tid>")
 def tournament(tid):
     rows = fetch_all("SELECT * FROM tournaments WHERE id = %s", (tid,))
@@ -590,6 +648,8 @@ def tournament(tid):
         abort(404)
     if rows[0]["kind"] == "americano":
         return americano_view(rows[0])
+    if rows[0].get("format") == "kpf":
+        return kpf_view(rows[0])
 
     levels = fetch_all(
         "SELECT l.*, "

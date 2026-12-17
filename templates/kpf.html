@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block content %}
+{% macro km(m) %}
+<div class="kmatch">
+  <div class="t {{ 'win' if m.w1 }} {{ 'tbd' if m.team1 in ('TBD', 'Bye') }}">{{ m.team1 }}</div>
+  <div class="t {{ 'win' if m.w2 }} {{ 'tbd' if m.team2 in ('TBD', 'Bye') }}">{{ m.team2 }}</div>
+  <div class="ks">
+    {% if m.status == 'finished' %}{{ m.score }}
+    {% elif m.status == 'bye' %}Bye
+    {% else %}{{ m.when }}{% if m.court %} · {{ m.court }}{% endif %}{% endif %}
+  </div>
+</div>
+{% endmacro %}
+
+<div class="tour-page">
+<div class="wrap tour">
+  <a class="pill" href="{{ url_for('tournament', tid=tour.id) }}">← All categories</a>
+
+  <div class="chips">
+    {% for l in levels %}
+    <a class="chip {{ 'active' if current and l.id == current.id }}" style="--dot: {{ l.color }}"
+       href="{{ url_for('tournament', tid=tour.id, l=l.id, v=view) }}"><i></i>{{ l.name }}</a>
+    {% endfor %}
+  </div>
+
+  {% if not current %}
+    <h1>{{ tour.name }}</h1>
+    <p class="sub">{{ fmt_range(tour.start_date, tour.end_date) }}{% if tour.venue %} · {{ tour.venue }}{% endif %}</p>
+    <div class="rules" style="margin-bottom: 18px">{{ rules }}</div>
+
+    {% if plan %}
+    <h2>Order of play</h2>
+    <div class="plan">
+      {% for p in plan %}
+      <div class="plan-row"><strong>{{ p.when_text }}</strong><span>{{ p.label }}</span></div>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    <h2>Categories</h2>
+    <div class="cards">
+      {% for l in levels %}
+      <a class="card" href="{{ url_for('tournament', tid=tour.id, l=l.id) }}">
+        <div class="card-date" style="color: {{ l.color }}">● {{ 'WOMEN' if l.name.startswith('F') else 'MEN' }}</div>
+        <h3>{{ l.name }}</h3>
+        <p>{{ l.teams }} pairs · {{ l.done }}/{{ l.total }} matches played</p>
+      </a>
+      {% endfor %}
+    </div>
+
+  {% else %}
+    <div class="lvl-head">
+      <div>
+        <h1>{{ current.name }}</h1>
+        <div class="rules">{{ rules }}</div>
+      </div>
+      <div class="seg">
+        <a href="{{ url_for('tournament', tid=tour.id, l=current.id, v='main') }}" class="{{ 'active' if view == 'main' }}">Main Draw</a>
+        <a href="{{ url_for('tournament', tid=tour.id, l=current.id, v='back') }}" class="{{ 'active' if view == 'back' }}">Back Draw</a>
+      </div>
+    </div>
+
+    {% if champion %}
+    <div class="podium"><div class="pod first"><small>{{ 'Main Draw' if view == 'main' else 'Back Draw' }} winner</small><strong>{{ champion }}</strong></div></div>
+    {% endif %}
+
+    {% if not cols %}
+      <p class="muted" style="margin-top: 24px">The draw for this category hasn't been made yet.</p>
+    {% else %}
+    <div class="kbracket">
+      {% for title, items in cols %}
+      <div class="kcol">
+        <div class="day">{{ title }}</div>
+        <div class="kmatches">{% for m in items %}{{ km(m) }}{% endfor %}</div>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+  {% endif %}
+</div>
+</div>
+{% endblock %}
