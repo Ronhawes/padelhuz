@@ -60,7 +60,10 @@ def make_draw(level_id, n_groups=4):
             if cur.fetchone():
                 raise RuntimeError("Matches already played, draw not changed")
             cur.execute("SELECT tournament_id FROM levels WHERE id=%s", (level_id,))
-            tid = cur.fetchone()["tournament_id"]
+            level = cur.fetchone()
+            if level is None:
+                raise ValueError(f"Level {level_id} not found")
+            tid = level["tournament_id"]
             cur.execute("DELETE FROM matches WHERE level_id=%s", (level_id,))
             cur.execute("SELECT id, seed FROM teams WHERE level_id=%s", (level_id,))
             teams = cur.fetchall()
@@ -97,6 +100,8 @@ def _h2h_winner(a_id, b_id, done):
     for m in done:
         if {m["team1_id"], m["team2_id"]} == {a_id, b_id}:
             w = score_winner(m["score"])
+            if w is None:
+                return None
             return {1: m["team1_id"], 2: m["team2_id"]}.get(w)
     return None
 

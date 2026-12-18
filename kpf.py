@@ -30,7 +30,7 @@ def build_lines(teams, rng=random):
     n = len(teams)
     if not 16 <= n <= SIZE:
         raise ValueError(f"{n} pairs: a 32-pair draw needs 16 to 32 pairs")
-    lines = [None] * SIZE
+    lines: list[int | str | None] = [None] * SIZE
     seeded = sorted((t for t in teams if t[1] is not None), key=lambda t: t[1])[:8]
     pos = seed_lines()
     for rank, (tid, _) in enumerate(seeded, 1):
@@ -170,7 +170,10 @@ def make_kpf_draw(level_id):
         if cur.fetchone():
             raise RuntimeError("Matches have been played. The draw was not changed.")
         cur.execute("SELECT tournament_id FROM levels WHERE id = %s", (level_id,))
-        tid = cur.fetchone()["tournament_id"]
+        level = cur.fetchone()
+        if level is None:
+            raise ValueError(f"Level {level_id} not found")
+        tid = level["tournament_id"]
         cur.execute("SELECT id, seed FROM teams WHERE level_id = %s", (level_id,))
         teams = [(t["id"], t["seed"]) for t in cur.fetchall()]
         lines = build_lines(teams)

@@ -6,6 +6,7 @@ import re
 import threading
 import time
 from datetime import datetime
+from typing import Any
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
@@ -667,7 +668,7 @@ def tournament(tid):
         view = "groups"
     current = next((l for l in levels if l["id"] == level_id), None)
 
-    ctx = dict(active="schedule", tour=rows[0], levels=levels, current=current,
+    ctx: dict[str, Any] = dict(active="schedule", tour=rows[0], levels=levels, current=current,
                view=view, rules=RULES, standings={}, group_matches={},
                complete={}, ko={}, podium=None, live_rows=[])
 
@@ -745,6 +746,9 @@ def profile_details():
     name = " ".join(request.form.get("name", "").split())[:80]
     username = request.form.get("username", "").strip()
     u = get_user(session["email"])
+    if u is None:
+        session.clear()
+        return redirect(url_for("dashboard", auth="login"))
     if not name:
         return redirect(url_for("profile", m="noname"))
     if username != u["username"]:  # old accounts use their email as username

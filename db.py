@@ -48,16 +48,18 @@ def run(query, params=None):
         return cur.fetchone() if cur.description else None
 
 
+def _fetch_all_once(query, params):
+    with connection() as conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+        cur.execute(query, params)
+        return cur.fetchall()
+
+
 def fetch_all(query, params=None):
-    # reads are safe to retry once, e.g. when the server dropped an idle connection
-    for attempt in (1, 2):
-        try:
-            with connection() as conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
-                cur.execute(query, params)
-                return cur.fetchall()
-        except (psycopg2.OperationalError, psycopg2.InterfaceError):
-            if attempt == 2:
-                raise
+    try:
+        return _fetch_all_once(query, params)
+    except (psycopg2.OperationalError, psycopg2.InterfaceError):
+        # reads are safe to retry once, e.g. when the server dropped an idle connection
+        return _fetch_all_once(query, params)
 
 
 def create_table():
@@ -195,6 +197,8 @@ def google_user(email, name):
         create_user(name, email)
         u = get_user(email)
         created = True
+    if u is None:
+        raise RuntimeError(f"User {email} could not be created")
     return u, created
 
 
