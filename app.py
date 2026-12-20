@@ -20,11 +20,13 @@ from db import (auto_link, check_login_email, create_user, delete_account,
                 set_avatar, unlink_ranking, update_profile, username_taken)
 from draw import group_standings, parse_score, score_winner, tournament_standings
 from kpf import BACK_STAGES, STAGES
+from admin import admin
 
 app = Flask(__name__)
 app.secret_key = os.environ["SECRET_KEY"]
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 app.config["MAX_CONTENT_LENGTH"] = 3 * 1024 * 1024  # profile photo uploads
+app.register_blueprint(admin)
 TZ = ZoneInfo("Africa/Nairobi")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -207,6 +209,7 @@ def log_in(u):
     session["user"] = u["name"] or u["username"] or u["email"]
     session["email"] = u["email"]
     session["avatar_v"] = u.get("avatar_v") or 0
+    session["is_admin"] = bool(u.get("is_admin"))
 
 
 @app.route("/login", methods=["GET", "POST"])

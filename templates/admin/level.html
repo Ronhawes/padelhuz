@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="wrap" style="padding: 24px 0">
+  <a class="pill" href="{{ url_for('admin.index') }}">← Admin</a>
+  <h1>{{ info.name }} <small>{{ info.tname }}</small></h1>
+
+  {% for cat, msg in get_flashed_messages(with_categories=true) %}
+  <div class="adm-flash {{ cat }}">{{ msg }}</div>
+  {% endfor %}
+
+  <div class="adm-box">
+    <h2>Registered pairs ({{ teams|length }})</h2>
+    <table class="adm-table">
+      <tr><th>Player 1</th><th>Player 2</th><th>Seed</th><th></th></tr>
+      {% for t in teams %}
+      <tr>
+        <td><input form="e{{ t.id }}" name="player1" value="{{ t.player1 }}"></td>
+        <td><input form="e{{ t.id }}" name="player2" value="{{ t.player2 }}"></td>
+        <td><input form="e{{ t.id }}" name="seed" value="{{ t.seed or '' }}" style="width: 56px"></td>
+        <td class="adm-actions">
+          <form id="e{{ t.id }}" method="post" action="{{ url_for('admin.team_edit', tid=t.id) }}">
+            <input type="hidden" name="csrf" value="{{ csrf_token() }}"><button>Save</button>
+          </form>
+          <form method="post" action="{{ url_for('admin.team_delete', tid=t.id) }}"
+                onsubmit="return confirm('Remove this pair?')">
+            <input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="danger">Remove</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </table>
+
+    {% if not drawn %}
+    <form method="post" action="{{ url_for('admin.teams_add', lid=info.id) }}">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <label>Add pairs, one per line: <code>Player 1 / Player 2</code> or <code>Player 1 / Player 2, 3</code> (3 = seed)</label>
+      <textarea name="pairs" rows="5" placeholder="Ronnie M / John K, 1&#10;Amina O / Peter W"></textarea>
+      <button>Add pairs</button>
+    </form>
+    {% else %}
+    <p class="muted">The draw exists, so pairs are locked. Reset the draw to add or remove pairs.</p>
+    {% endif %}
+  </div>
+
+  <div class="adm-box">
+    <h2>Draw</h2>
+    {% if not drawn %}
+    <form method="post" action="{{ url_for('admin.draw_make', lid=info.id) }}" class="adm-inline">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      {% if info.format != 'kpf' %}
+      <label>Groups <input name="groups" value="4" style="width: 50px"></label>
+      {% endif %}
+      <button>Make draw</button>
+    </form>
+    {% else %}
+    <form method="post" action="{{ url_for('admin.draw_reset', lid=info.id) }}"
+          onsubmit="return confirm('Delete the whole draw for this category?')">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <button class="danger">Reset draw</button>
+    </form>
+    {% endif %}
+  </div>
+
+  {% if matches %}
+  <div class="adm-box">
+    <h2>Matches and scores</h2>
+    <table class="adm-table">
+      <tr><th>Round</th><th>Match</th><th>Score</th><th>Court</th><th>Time</th><th></th></tr>
+      {% for m in matches if m.status not in ('void', 'bye') %}
+      <tr>
+        <td>{{ m.round }}</td>
+        <td>{{ m.team1 }} <small>vs</small> {{ m.team2 }}</td>
+        <td colspan="4">
+          <form method="post" class="adm-inline">
+            <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+            <input name="score" value="{{ m.score or '' }}" placeholder="6-4 3-6 10-8" {{ '' if m.ready else 'disabled' }}>
+            <input name="court" value="{{ m.court or '' }}" placeholder="Court" style="width: 90px">
+            <input type="datetime-local" name="when" value="{{ m.when_input }}">
+            <button formaction="{{ url_for('admin.match_score', mid=m.id) }}" {{ '' if m.ready else 'disabled' }}>Save score</button>
+            <button formaction="{{ url_for('admin.match_schedule', mid=m.id) }}">Save time</button>
+            {% if m.status == 'finished' %}<span class="ok">✓</span>{% endif %}
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </table>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}
