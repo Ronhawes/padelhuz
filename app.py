@@ -21,6 +21,7 @@ from db import (auto_link, check_login_email, create_user, delete_account,
 from draw import group_standings, parse_score, score_winner, tournament_standings
 from kpf import BACK_STAGES, STAGES
 from admin import admin
+from clubs import CLUB_CITIES, CLUBS
 
 app = Flask(__name__)
 app.secret_key = os.environ["SECRET_KEY"]
@@ -345,7 +346,8 @@ def dashboard():
                            phase=phase, days_until=days_until,
                            upcoming=upcoming, past=past, comments=comments,
                            my_rank=my_rank, fan=fan, today=today(),
-                           kind=kind, kind_label=KINDS[kind])
+                           kind=kind, kind_label=KINDS[kind],
+                           clubs=CLUBS, club_cities=CLUB_CITIES)
 
 
 @app.route("/search")

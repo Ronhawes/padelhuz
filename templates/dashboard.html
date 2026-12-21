@@ -117,7 +117,61 @@
     <p class="row-empty">No past {{ kind_label }} yet.</p>
     {% endif %}
   </section>
+
+  <section class="row-section clubs" id="clubs">
+    <h2 class="row-title">Padel clubs in Kenya <small class="clubs-count">{{ clubs|length }}</small></h2>
+    <div class="club-filter" role="tablist">
+      <button type="button" class="active" data-city="">All</button>
+      {% for city in club_cities %}
+      <button type="button" data-city="{{ city }}">{{ city }} <span>{{ clubs|selectattr('city', 'equalto', city)|list|length }}</span></button>
+      {% endfor %}
+    </div>
+    <div class="club-grid">
+      {% for c in clubs %}
+      <div class="club" data-city="{{ c.city }}">
+        <strong>{{ c.name }}</strong>
+        <small><i class="fa-solid fa-location-dot"></i> {{ c.area ~ ', ' if c.area }}{{ c.city }}</small>
+        {% if c.courts %}<span class="club-courts">{{ c.courts }} court{{ 's' if c.courts != 1 }}</span>{% endif %}
+        <div class="club-links">
+          <a href="{{ c.map }}" target="_blank" rel="noopener">Map</a>
+          {% if c.website %}<a href="{{ c.website }}" target="_blank" rel="noopener">Website</a>{% endif %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
 </div>
+
+<style>
+.clubs-count { font-size: 13px; color: #888; font-weight: 400; }
+.club-filter { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+.club-filter button { padding: 7px 14px; border-radius: 999px; border: 1px solid #333;
+  background: rgba(255,255,255,.06); color: #bbb; font: inherit; font-size: 13px; cursor: pointer; }
+.club-filter button span { opacity: .6; margin-left: 2px; }
+.club-filter button.active { background: var(--accent); border-color: var(--accent); color: #111; font-weight: 700; }
+.club-grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+.club { display: flex; flex-direction: column; gap: 6px; padding: 16px; border-radius: 12px;
+  background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.06); }
+.club[hidden] { display: none; }
+.club strong { font-size: 15px; }
+.club small { color: #999; font-size: 13px; }
+.club small i { color: var(--accent); margin-right: 3px; }
+.club-courts { align-self: flex-start; font-size: 11px; font-weight: 700; letter-spacing: .5px;
+  text-transform: uppercase; color: var(--accent); }
+.club-links { display: flex; gap: 14px; margin-top: auto; padding-top: 6px; }
+.club-links a { color: #ddd; font-size: 13px; text-decoration: none; border-bottom: 1px solid #555; }
+.club-links a:hover { color: var(--accent); border-color: var(--accent); }
+</style>
+<script>
+document.querySelectorAll('.club-filter button').forEach(function (b) {
+  b.addEventListener('click', function () {
+    document.querySelectorAll('.club-filter button').forEach(function (x) { x.classList.toggle('active', x === b); });
+    document.querySelectorAll('.club').forEach(function (c) {
+      c.hidden = !!b.dataset.city && c.dataset.city !== b.dataset.city;
+    });
+  });
+});
+</script>
 
 <section class="community" id="comments">
   <div class="share-bar">
