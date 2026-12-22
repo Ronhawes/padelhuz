@@ -20,7 +20,7 @@ def csrf_token():
 
 @admin.app_context_processor
 def _inject():
-    return {"csrf_token": csrf_token}
+    return {"csrf_token": csrf_token, "news_categories": NEWS_CATEGORIES}
 
 
 @admin.before_request
@@ -230,3 +230,80 @@ def match_schedule(mid):
         (court, (when + "+03") if when else None, mid))
     flash("Court and time saved.", "ok")
     return back(m["level_id"])
+
+
+# ---------- news ----------
+
+NEWS_FIELDS = ("title", "body", "image_url", "link_url", "category")
+NEWS_CATEGORIES = {"announcement": "Announcement", "match-report": "Match report",
+                   "tournament": "Tournament", "fip": "FIP update",
+                   "general": "General"}
+
+
+def news_form():
+    """Reads the post form; returns (values, error)."""
+    v = {f: request.form.get(f, "").strip() for f in NEWS_FIELDS}
+    if not v["title"] or not v["body"]:
+        return v, "A post needs a title and some text."
+    if v["category"] not in NEWS_CATEGORIES:
+        return v, "Pick a category."
+    if len(v["title"]) > 150:
+        return v, "Keep the title under 150 characters."
+    for f in ("image_url", "link_url"):
+        # only web links or site paths: blocks javascript: and data: URLs
+        if v[f] and not v[f].startswith(("https://", "http://", "/")):
+            return v, "Links must start with https:// (or / for a page on this site)."
+    return v, None
+
+
+def get_post(nid):
+    rows = fetch_all("SELECT * FROM news WHERE id = %s", (nid,))
+    if not rows:
+        abort(404)
+    return rows[0]
+
+
+@admin.route("/news")
+def news():
+    posts = fetch_all("SELECT * FROM news ORDER BY created_at DESC, id DESC")
+    return render_template("admin/news.html", posts=posts, post=None)
+
+
+@admin.post("/news/add")
+def news_add():
+    v, err = news_form()
+    if err:
+        flash(err, "error")
+        posts = fetch_all("SELECT * FROM news ORDER BY created_at DESC, id DESC")
+        return render_template("admin/news.html", posts=posts, post=None, form=v)
+    run("INSERT INTO news (title, body, image_url, link_url, category) "
+        "VALUES (%s, %s, %s, %s, %s)",
+        (v["title"], v["body"], v["image_url"] or None, v["link_url"] or None,
+         v["category"]))
+    flash("Post published.", "ok")
+    return redirect(url_for("admin.news"))
+
+
+@admin.route("/news/<int:nid>/edit", methods=["GET", "POST"])
+def news_edit(nid):
+    post = get_post(nid)
+    if request.method == "GET":
+        return render_template("admin/news.html", posts=None, post=post, form=post)
+    v, err = news_form()
+    if err:
+        flash(err, "error")
+        return render_template("admin/news.html", posts=None, post=post, form=v)
+    run("UPDATE news SET title = %s, body = %s, image_url = %s, link_url = %s, "
+        "category = %s WHERE id = %s",
+        (v["title"], v["body"], v["image_url"] or None, v["link_url"] or None,
+         v["category"], nid))
+    flash("Post updated.", "ok")
+    return redirect(url_for("admin.news"))
+
+
+@admin.post("/news/<int:nid>/delete")
+def news_delete(nid):
+    get_post(nid)
+    run("DELETE FROM news WHERE id = %s", (nid,))
+    flash("Post deleted.", "ok")
+    return redirect(url_for("admin.news"))

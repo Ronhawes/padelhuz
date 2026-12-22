@@ -15,9 +15,10 @@ from authlib.integrations.flask_client import OAuth
 from flask import (Flask, Response, abort, flash, redirect, render_template,
                    request, session, url_for)
 from db import (auto_link, check_login_email, create_user, delete_account,
-                ensure_profile_columns, fetch_all, get_avatar, get_my_ranking,
-                get_user, google_user, link_ranking, run, search_rankings,
-                set_avatar, unlink_ranking, update_profile, username_taken)
+                ensure_news_table, ensure_profile_columns, fetch_all,
+                get_avatar, get_my_ranking, get_user, google_user, latest_news,
+                link_ranking, run, search_rankings, set_avatar, unlink_ranking,
+                update_profile, username_taken)
 from draw import group_standings, parse_score, score_winner, tournament_standings
 from kpf import BACK_STAGES, STAGES
 from admin import admin
@@ -145,6 +146,12 @@ def get_featured():
     if rows:
         return rows[0], "past"
     return None, None
+
+
+@app.template_filter("date_ke")
+def date_ke(dt, fmt="%d %b %Y"):
+    """Formats a timestamp in Nairobi time, e.g. 22 Dec 2026."""
+    return dt.astimezone(TZ).strftime(fmt)
 
 
 def localize(m):
@@ -311,6 +318,11 @@ try:  # adds the profile photo columns if they're missing
 except psycopg2.Error as e:
     print("Couldn't update app_users columns:", e)
 
+try:
+    ensure_news_table()
+except psycopg2.Error as e:
+    print("Couldn't create the news table:", e)
+
 
 # ---------- public pages ----------
 KINDS = {"tournament": "tournaments", "americano": "americanos"}
@@ -341,13 +353,14 @@ def dashboard():
         "SELECT name, body, created_at FROM comments "
         "ORDER BY created_at DESC LIMIT 20")
     my_rank = get_my_ranking(session["email"]) if session.get("email") else None
+    news = latest_news()
     fan = "hero.jpeg"  # picture in the comments section
     return render_template("dashboard.html", active="home", tour=tour,
                            phase=phase, days_until=days_until,
                            upcoming=upcoming, past=past, comments=comments,
                            my_rank=my_rank, fan=fan, today=today(),
                            kind=kind, kind_label=KINDS[kind],
-                           clubs=CLUBS, club_cities=CLUB_CITIES)
+                           clubs=CLUBS, club_cities=CLUB_CITIES, news=news)
 
 
 @app.route("/search")

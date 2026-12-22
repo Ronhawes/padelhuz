@@ -209,6 +209,25 @@ def ensure_profile_columns():
         "NOT NULL DEFAULT 0")
 
 
+def ensure_news_table():
+    run("""
+        CREATE TABLE IF NOT EXISTS news (
+            id SERIAL PRIMARY KEY,
+            title TEXT NOT NULL,
+            body TEXT NOT NULL,
+            image_url TEXT,
+            link_url TEXT,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )""")
+    run("ALTER TABLE news ADD COLUMN IF NOT EXISTS category TEXT "
+        "NOT NULL DEFAULT 'general'")
+
+
+def latest_news(limit=6):
+    return fetch_all("SELECT * FROM news ORDER BY created_at DESC, id DESC LIMIT %s",
+                     (limit,))
+
+
 def update_profile(email, name, username):
     """False if the username belongs to another account."""
     try:

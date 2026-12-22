@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block content %}
+{% set f = form or {} %}
+<div class="wrap" style="padding: 24px 0">
+  <a class="pill" href="{{ url_for('admin.news') if post else url_for('admin.index') }}">← {{ 'News' if post else 'Admin' }}</a>
+  <h1>{{ 'Edit post' if post else 'News' }}</h1>
+
+  {% for cat, msg in get_flashed_messages(with_categories=true) %}
+  <div class="adm-flash {{ cat }}">{{ msg }}</div>
+  {% endfor %}
+
+  <div class="adm-box">
+    <h2>{{ 'Edit' if post else 'New post' }}</h2>
+    <form class="adm-news-form" method="post"
+          action="{{ url_for('admin.news_edit', nid=post.id) if post else url_for('admin.news_add') }}">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <label>Title <input name="title" maxlength="150" required value="{{ f.title or '' }}"></label>
+      <label>Category
+        <select name="category">
+          {% for key, label in news_categories.items() %}
+          <option value="{{ key }}"{% if (f.category or 'general') == key %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select></label>
+      <label>Text <textarea name="body" rows="6" required>{{ f.body or '' }}</textarea></label>
+      <label>Image URL <small>(optional)</small>
+        <input name="image_url" placeholder="https://…" value="{{ f.image_url or '' }}"></label>
+      <label>"Read more" link <small>(optional)</small>
+        <input name="link_url" placeholder="https://… or /tournament/12" value="{{ f.link_url or '' }}"></label>
+      <button>{{ 'Save changes' if post else 'Publish' }}</button>
+    </form>
+  </div>
+
+  {% if posts is not none %}
+  <div class="adm-box">
+    <h2>Published ({{ posts|length }})</h2>
+    {% if not posts %}<p class="muted">No posts yet.</p>{% endif %}
+    <table class="adm-table">
+      {% for p in posts %}
+      <tr>
+        <td style="white-space: nowrap">{{ p.created_at|date_ke }}</td>
+        <td><strong>{{ p.title }}</strong></td>
+        <td>{{ news_categories.get(p.category, p.category) }}</td>
+        <td class="adm-actions">
+          <a class="chip" href="{{ url_for('admin.news_edit', nid=p.id) }}">Edit</a>
+          <form method="post" action="{{ url_for('admin.news_delete', nid=p.id) }}"
+                onsubmit="return confirm('Delete this post?')">
+            <input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="danger">Delete</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </table>
+  </div>
+  {% endif %}
+</div>
+<style>
+.adm-news-form { display: grid; gap: 10px; }
+.adm-news-form label { display: grid; gap: 4px; font-weight: 600; font-size: 14px; }
+.adm-news-form small { font-weight: 400; color: #777; }
+.adm-news-form input, .adm-news-form select { padding: 8px 10px; border: 1px solid #ccc; border-radius: 6px; font: inherit; }
+.adm-news-form button { justify-self: start; }
+</style>
+{% endblock %}
