@@ -1,6 +1,8 @@
 import secrets
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
+from psycopg2 import errors as pg_errors
 from flask import (Blueprint, abort, flash, redirect, render_template,
                    request, session, url_for)
 
@@ -61,7 +63,7 @@ def parse_pairs(text):
 
 def level_info(lid):
     rows = fetch_all(
-        "SELECT l.id, l.name, t.id AS tid, t.name AS tname, t.format "
+        "SELECT l.id, l.name, t.id AS tid, t.name AS tname, t.format, t.kind "
         "FROM levels l JOIN tournaments t ON t.id = l.tournament_id WHERE l.id = %s",
         (lid,))
     if not rows:
@@ -77,15 +79,262 @@ def back(lid):
     return redirect(url_for("admin.level", lid=lid))
 
 
+# ---------- tournaments ----------
+
+KINDS = {"tournament": "Tournament", "americano": "Americano"}
+FORMATS = {"groups": "Groups + knockout", "kpf": "KPF main + back draw"}
+TIERS = ("2K", "5K", "10K")
+STATUSES = {"live": "Live now", "upcoming": "Upcoming", "finished": "Finished"}
+# starting points offered on the "new tournament" form
+LEVEL_PRESETS = {
+    "Club levels": ["Level 2.5 - 2.9", "Level 3 - 3.4", "Level 3.5 - 3.9",
+                    "Level 4 - 4.4", "Level 4.5+", "Mixed Intermediate Advanced",
+                    "Ladies Combo"],
+    "KPF categories": ["M1 - Elite", "M2 - Advanced", "M3 - Intermediate / Advanced",
+                       "M4 - Intermediate", "M5 - Developing", "F1 - Elite",
+                       "F2 - Advanced", "F3 - Intermediate / Advanced",
+                       "F4 - Intermediate", "F5 - Developing"],
+}
+TOUR_FIELDS = ("name", "kind", "format", "tier", "start_date", "end_date", "venue",
+               "entry_fee", "image_url", "description")
+
+TOUR_SQL = (
+    "SELECT t.*, "
+    "(SELECT count(*) FROM levels l WHERE l.tournament_id = t.id) AS levels, "
+    "(SELECT count(*) FROM teams x JOIN levels l ON l.id = x.level_id "
+    "   WHERE l.tournament_id = t.id) AS pairs, "
+    "(SELECT count(*) FROM americano_players p JOIN levels l ON l.id = p.level_id "
+    "   WHERE l.tournament_id = t.id) AS players, "
+    "(SELECT count(*) FROM matches m WHERE m.tournament_id = t.id) AS matches, "
+    "(SELECT count(*) FROM registrations r WHERE r.tournament_id = t.id) "
+    "   AS registrations FROM tournaments t ")
+
+
+def tour_status(t):
+    now = datetime.now(NAIROBI).date()
+    if t["start_date"] > now:
+        return "upcoming"
+    return "finished" if t["end_date"] < now else "live"
+
+
+def get_tour(tid):
+    rows = fetch_all(TOUR_SQL + "WHERE t.id = %s", (tid,))
+    if not rows:
+        abort(404)
+    t = rows[0]
+    t["status"] = tour_status(t)
+    # changing these later would hide pairs or break an existing draw
+    t["kind_locked"] = bool(t["pairs"] or t["players"] or t["matches"])
+    t["format_locked"] = bool(t["matches"])
+    return t
+
+
+def clean_line(text):
+    return " ".join(text.split())
+
+
+def tour_form(tour=None):
+    """Reads the tournament form; returns (values, error)."""
+    v = {f: request.form.get(f, "").strip() for f in TOUR_FIELDS}
+    v["name"] = clean_line(v["name"])
+    if tour and tour["kind_locked"]:
+        v["kind"] = tour["kind"]
+    if tour and tour["format_locked"]:
+        v["format"] = tour["format"]
+    if v["kind"] == "americano":        # draw formats only apply to tournaments
+        v["format"] = "groups"
+    if v["format"] != "kpf":
+        v["tier"] = ""
+    if not v["name"]:
+        return v, "The tournament needs a name."
+    if len(v["name"]) > 120:
+        return v, "Keep the name under 120 characters."
+    if v["kind"] not in KINDS or v["format"] not in FORMATS:
+        return v, "Pick a type and a format from the list."
+    if v["tier"] and v["tier"] not in TIERS:
+        return v, "Pick a KPF tier from the list."
+    try:
+        start = date.fromisoformat(v["start_date"])
+        end = date.fromisoformat(v["end_date"])
+    except ValueError:
+        return v, "Enter a start and an end date."
+    if end < start:
+        return v, "The end date can't be before the start date."
+    if v["image_url"]:
+        if not v["image_url"].startswith(("https://", "http://", "/")):
+            return v, "The poster link must start with https:// (or / for this site)."
+        # the public pages put this link inside a CSS url('...')
+        if any(c in v["image_url"] for c in "'\"()\\ \n\r\t"):
+            return v, "The poster link can't contain spaces, quotes or brackets."
+    return v, None
+
+
+def tour_params(v):
+    return tuple(v[f] or None for f in TOUR_FIELDS)
+
+
+def parse_levels(text):
+    """One category per line, keeping the order and skipping repeats."""
+    out = {}
+    for raw in text.splitlines():
+        name = clean_line(raw)
+        if len(name) > 80:
+            raise ValueError(f"Keep category names under 80 characters: {name[:40]}…")
+        if name:
+            out.setdefault(name.lower(), name)
+    return list(out.values())
+
+
+def render_tour_form(**ctx):
+    return render_template("admin/tournament_form.html", kinds=KINDS, formats=FORMATS,
+                           tiers=TIERS, presets=LEVEL_PRESETS, **ctx)
+
+
 @admin.route("/")
 def index():
-    tours = fetch_all("SELECT * FROM tournaments ORDER BY start_date DESC")
+    tours = fetch_all(TOUR_SQL + "ORDER BY t.start_date DESC, t.id DESC")
     for t in tours:
-        t["levels"] = fetch_all(
-            "SELECT l.id, l.name, (SELECT count(*) FROM teams x WHERE x.level_id = l.id) "
-            "AS teams FROM levels l WHERE l.tournament_id = %s ORDER BY l.sort_order",
-            (t["id"],))
-    return render_template("admin/index.html", tours=tours)
+        t["status"] = tour_status(t)
+    return render_template("admin/index.html", tours=tours, kinds=KINDS,
+                           formats=FORMATS, statuses=STATUSES,
+                           q=request.args.get("q", "").strip()[:60])
+
+
+@admin.route("/tournament/new", methods=["GET", "POST"])
+def tour_add():
+    if request.method == "GET":
+        return render_tour_form(form={}, levels_text="")
+    v, err = tour_form()
+    levels_text = request.form.get("levels", "")
+    levels = []
+    if not err:
+        try:
+            levels = parse_levels(levels_text)
+        except ValueError as e:
+            err = str(e)
+    if err:
+        flash(err, "error")
+        return render_tour_form(form=v, levels_text=levels_text)
+    # one transaction: the tournament and its categories, or nothing
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute(f"INSERT INTO tournaments ({', '.join(TOUR_FIELDS)}) "
+                    f"VALUES ({', '.join(['%s'] * len(TOUR_FIELDS))}) RETURNING id",
+                    tour_params(v))
+        tid = cur.fetchone()[0]
+        for i, name in enumerate(levels, 1):
+            cur.execute("INSERT INTO levels (tournament_id, name, sort_order) "
+                        "VALUES (%s, %s, %s)", (tid, name, i))
+    flash("Tournament created. It is now on the public site.", "ok")
+    return redirect(url_for("admin.tour", tid=tid))
+
+
+@admin.route("/tournament/<int:tid>")
+def tour(tid):
+    t = get_tour(tid)
+    levels = fetch_all(
+        "SELECT l.id, l.name, "
+        "(SELECT count(*) FROM teams x WHERE x.level_id = l.id) AS pairs, "
+        "(SELECT count(*) FROM americano_players p WHERE p.level_id = l.id) AS players, "
+        "(SELECT count(*) FROM matches m WHERE m.level_id = l.id "
+        "   AND m.status IN ('scheduled', 'live', 'finished')) AS total, "
+        "(SELECT count(*) FROM matches m WHERE m.level_id = l.id "
+        "   AND m.status = 'finished') AS done "
+        "FROM levels l WHERE l.tournament_id = %s ORDER BY l.sort_order, l.id", (tid,))
+    return render_template("admin/tournament.html", tour=t, levels=levels,
+                           kinds=KINDS, formats=FORMATS, statuses=STATUSES)
+
+
+@admin.route("/tournament/<int:tid>/edit", methods=["GET", "POST"])
+def tour_edit(tid):
+    t = get_tour(tid)
+    if request.method == "GET":
+        return render_tour_form(tour=t, form=t)
+    v, err = tour_form(t)
+    if err:
+        flash(err, "error")
+        return render_tour_form(tour=t, form=v)
+    run(f"UPDATE tournaments SET {', '.join(f + ' = %s' for f in TOUR_FIELDS)} "
+        "WHERE id = %s", tour_params(v) + (tid,))
+    flash("Tournament updated.", "ok")
+    return redirect(url_for("admin.tour", tid=tid))
+
+
+@admin.post("/tournament/<int:tid>/delete")
+def tour_delete(tid):
+    t = get_tour(tid)
+    # deleting cascades, so never take entries, payments or results with it
+    if t["pairs"] or t["players"] or t["matches"] or t["registrations"]:
+        flash("This tournament has pairs, players, matches or registrations, "
+              "so it can't be deleted.", "error")
+        return redirect(url_for("admin.tour", tid=tid))
+    run("DELETE FROM tournaments WHERE id = %s", (tid,))
+    flash(f"Deleted {t['name']}.", "ok")
+    return redirect(url_for("admin.index"))
+
+
+# ---------- categories ----------
+
+@admin.post("/tournament/<int:tid>/levels/add")
+def levels_add(tid):
+    get_tour(tid)
+    try:
+        names = parse_levels(request.form.get("levels", ""))
+    except ValueError as e:
+        flash(str(e), "error")
+        return redirect(url_for("admin.tour", tid=tid))
+    have = fetch_all("SELECT name, sort_order FROM levels WHERE tournament_id = %s", (tid,))
+    taken = {r["name"].lower() for r in have}
+    new = [n for n in names if n.lower() not in taken]
+    if not new:
+        flash("Nothing to add: enter at least one new category.", "error")
+        return redirect(url_for("admin.tour", tid=tid))
+    start = max((r["sort_order"] for r in have), default=0) + 1
+    with connection() as conn, conn.cursor() as cur:
+        for i, name in enumerate(new, start):
+            cur.execute("INSERT INTO levels (tournament_id, name, sort_order) "
+                        "VALUES (%s, %s, %s)", (tid, name, i))
+    flash(f"Added {len(new)} categor{'y' if len(new) == 1 else 'ies'}.", "ok")
+    return redirect(url_for("admin.tour", tid=tid))
+
+
+@admin.post("/level/<int:lid>/rename")
+def level_rename(lid):
+    info = level_info(lid)
+    name = clean_line(request.form.get("name", ""))
+    if not name or len(name) > 80:
+        flash("A category needs a name of up to 80 characters.", "error")
+    elif fetch_all("SELECT 1 FROM levels WHERE tournament_id = %s AND id <> %s "
+                   "AND lower(name) = lower(%s)", (info["tid"], lid, name)):
+        flash("Another category already has that name.", "error")
+    else:
+        try:
+            with connection() as conn, conn.cursor() as cur:
+                cur.execute("UPDATE levels SET name = %s WHERE id = %s", (name, lid))
+                # registrations store the category by name
+                cur.execute("UPDATE registrations SET level_name = %s "
+                            "WHERE tournament_id = %s AND level_name = %s",
+                            (name, info["tid"], info["name"]))
+            flash("Category renamed.", "ok")
+        except pg_errors.UniqueViolation:
+            flash("Another category already has that name.", "error")
+    return redirect(url_for("admin.tour", tid=info["tid"]))
+
+
+@admin.post("/level/<int:lid>/delete")
+def level_delete(lid):
+    info = level_info(lid)
+    if fetch_all(
+            "SELECT 1 FROM teams WHERE level_id = %s "
+            "UNION ALL SELECT 1 FROM matches WHERE level_id = %s "
+            "UNION ALL SELECT 1 FROM americano_players WHERE level_id = %s "
+            "UNION ALL SELECT 1 FROM registrations WHERE tournament_id = %s "
+            "  AND level_name = %s LIMIT 1", (lid, lid, lid, info["tid"], info["name"])):
+        flash("That category has pairs, players, matches or registrations, "
+              "so it can't be deleted.", "error")
+    else:
+        run("DELETE FROM levels WHERE id = %s", (lid,))
+        flash("Category deleted.", "ok")
+    return redirect(url_for("admin.tour", tid=info["tid"]))
 
 
 @admin.route("/level/<int:lid>")

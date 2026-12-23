@@ -1,0 +1,74 @@
+{% extends "admin/base.html" %}
+{% from "admin/_macros.html" import csrf %}
+{% block title %}{{ 'Edit tournament' if tour else 'New tournament' }}{% endblock %}
+{% block content %}
+<a class="crumb" href="{{ url_for('admin.tour', tid=tour.id) if tour else url_for('admin.index') }}"><i class="fa-solid fa-arrow-left"></i>{{ tour.name if tour else 'Tournaments' }}</a>
+<div class="head"><h1>{{ 'Edit tournament' if tour else 'New tournament' }}</h1></div>
+<form method="post" id="tform">
+  {{ csrf(csrf_token()) }}
+  <div class="panel">
+    <h2>Details</h2>
+    <div class="fields">
+      <label class="wide">Name <input name="name" maxlength="120" required value="{{ form.name or '' }}" placeholder="Safari Smash 4.0"></label>
+      <label>Type
+        <select name="kind" {{ 'disabled' if tour and tour.kind_locked }}>
+          {% for k, label in kinds.items() %}<option value="{{ k }}" {{ 'selected' if form.kind == k }}>{{ label }}</option>{% endfor %}
+        </select>
+        {% if tour and tour.kind_locked %}<small>Locked: pairs, players or matches already exist.</small>{% endif %}</label>
+      <label data-for="tournament">Format
+        <select name="format" {{ 'disabled' if tour and tour.format_locked }}>
+          {% for k, label in formats.items() %}<option value="{{ k }}" {{ 'selected' if form.format == k }}>{{ label }}</option>{% endfor %}
+        </select>
+        <small>{% if tour and tour.format_locked %}Locked: a draw already exists.{% else %}The KPF draw needs 16 to 32 pairs per category.{% endif %}</small></label>
+      <label data-for="kpf"><span>KPF tier <small>(optional)</small></span>
+        <select name="tier"><option value="">None</option>
+          {% for t in tiers %}<option {{ 'selected' if form.tier == t }}>{{ t }}</option>{% endfor %}
+        </select></label>
+      <label>Start date <input type="date" name="start_date" required value="{{ form.start_date or '' }}"></label>
+      <label>End date <input type="date" name="end_date" required value="{{ form.end_date or '' }}"></label>
+      <label><span>Venue <small>(optional)</small></span> <input name="venue" maxlength="120" value="{{ form.venue or '' }}" placeholder="Padel 254, Gigiri"></label>
+      <label><span>Entry fee per player <small>(optional)</small></span> <input name="entry_fee" maxlength="60" value="{{ form.entry_fee or '' }}" placeholder="KES 3,500"></label>
+      <label class="wide"><span>Poster image link <small>(optional)</small></span> <input name="image_url" value="{{ form.image_url or '' }}" placeholder="https://…"></label>
+      <label class="wide"><span>Description <small>(optional)</small></span> <textarea name="description" rows="5">{{ form.description or '' }}</textarea></label>
+    </div>
+  </div>
+  {% if not tour %}
+  <div class="panel">
+    <h2>Categories</h2>
+    <div class="row" style="margin-bottom: 12px"><span class="muted">Fill in:</span>
+      {% for label, names in presets.items() %}<button class="btn" type="button" data-preset="{{ names|join('\n') }}">{{ label }}</button>{% endfor %}
+    </div>
+    <label for="levels" class="muted">One per line. You can add more later.</label>
+    <textarea id="levels" name="levels" rows="8" style="margin-top: 6px">{{ levels_text }}</textarea>
+  </div>
+  {% endif %}
+  <div class="row">
+    <button class="btn primary">{{ 'Save changes' if tour else 'Create tournament' }}</button>
+    <a class="btn" href="{{ url_for('admin.tour', tid=tour.id) if tour else url_for('admin.index') }}">Cancel</a>
+  </div>
+</form>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  const f = document.getElementById('tform').elements;
+  function sync() {
+    const tour = f.kind.value === 'tournament';
+    document.querySelector('[data-for=tournament]').hidden = !tour;
+    document.querySelector('[data-for=kpf]').hidden = !(tour && f.format.value === 'kpf');
+  }
+  f.kind.addEventListener('change', sync);
+  f.format.addEventListener('change', sync);
+  sync();
+  function dates() { f.end_date.min = f.start_date.value; }
+  f.start_date.addEventListener('change', () => {
+    dates();
+    if (!f.end_date.value || f.end_date.value < f.start_date.value) f.end_date.value = f.start_date.value;
+  });
+  dates();
+  document.querySelectorAll('[data-preset]').forEach(b => b.addEventListener('click', () => {
+    if (!f.levels.value.trim() || confirm('Replace the categories you typed?')) f.levels.value = b.dataset.preset;
+  }));
+})();
+</script>
+{% endblock %}

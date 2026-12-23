@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Admin{% endblock %} · PadelHuz</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+  <link rel="stylesheet" href="{{ url_for('static', filename='admin.css') }}">
+</head>
+<body>
+<script>try { if (localStorage.adminMini === '1') document.body.classList.add('mini'); } catch (_) {}</script>
+{% set section = 'news' if request.endpoint.startswith('admin.news') else 'new' if request.endpoint == 'admin.tour_add' else 'tours' %}
+{% macro link(url, icon, label, on=false) %}
+<a href="{{ url }}" title="{{ label }}"{% if on %} class="active" aria-current="page"{% endif %}><i class="fa-solid {{ icon }}"></i><span>{{ label }}</span><i class="fa-solid fa-chevron-right go"></i></a>
+{% endmacro %}
+<aside class="side" id="side">
+  <div class="side-top">
+    <a class="logo" href="{{ url_for('admin.index') }}"><i class="fa-solid fa-table-tennis-paddle-ball"></i>PadelHuz</a>
+    <button class="icon-btn" id="collapse" type="button" aria-label="Collapse or close the menu"><i class="fa-solid fa-arrow-left"></i></button>
+  </div>
+  <nav aria-label="Admin">
+    <h3>Manage</h3>
+    {{ link(url_for('admin.index'), 'fa-trophy', 'Tournaments', section == 'tours') }}
+    {{ link(url_for('admin.tour_add'), 'fa-plus', 'New tournament', section == 'new') }}
+    {{ link(url_for('admin.news'), 'fa-newspaper', 'News', section == 'news') }}
+    <h3>Site</h3>
+    {{ link(url_for('dashboard'), 'fa-globe', 'View site') }}
+    {{ link(url_for('profile'), 'fa-user', 'My profile') }}
+    {{ link(url_for('logout'), 'fa-right-from-bracket', 'Log out') }}
+  </nav>
+</aside>
+<div class="main">
+  <header class="top">
+    <button class="icon-btn" id="menu" type="button" aria-label="Open the menu" aria-controls="side"><i class="fa-solid fa-bars"></i></button>
+    <form class="search" action="{{ url_for('admin.index') }}" role="search">
+      <i class="fa-solid fa-magnifying-glass"></i>
+      <input name="q" placeholder="Search tournaments" aria-label="Search tournaments">
+    </form>
+    <div class="me">
+      {% if avatar_v %}<img src="{{ url_for('my_avatar', v=avatar_v) }}" alt="">
+      {% else %}<span class="ph">{{ (user or '?')[:1]|upper }}</span>{% endif %}
+      <div><strong>{{ user }}</strong><small>Administrator</small></div>
+    </div>
+  </header>
+  <main class="page">
+    {% for cat, msg in get_flashed_messages(with_categories=true) %}
+    <div class="flash {{ cat }}" role="status"><i class="fa-solid {{ 'fa-circle-check' if cat == 'ok' else 'fa-circle-exclamation' }}"></i>{{ msg }}</div>
+    {% endfor %}
+    {% block content %}{% endblock %}
+  </main>
+</div>
+<script>
+(function () {
+  const body = document.body, narrow = matchMedia('(max-width: 900px)');
+  document.getElementById('menu').onclick = () => {
+    body.classList.add('open'); document.getElementById('collapse').focus();
+  };
+  document.getElementById('collapse').onclick = () => {
+    if (narrow.matches) { body.classList.remove('open'); return; }
+    const mini = body.classList.toggle('mini');
+    try { localStorage.adminMini = mini ? '1' : '0'; } catch (_) {}
+  };
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') body.classList.remove('open'); });
+  document.addEventListener('click', e => { if (!e.target.closest('.side, #menu')) body.classList.remove('open'); });
+  // <form data-confirm="question"> asks before it is sent
+  document.addEventListener('submit', e => {
+    const q = e.target.dataset.confirm;
+    if (q && !confirm(q)) e.preventDefault();
+  });
+})();
+</script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

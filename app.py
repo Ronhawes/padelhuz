@@ -21,7 +21,7 @@ from db import (auto_link, check_login_email, create_user, delete_account,
                 update_profile, username_taken)
 from draw import group_standings, parse_score, score_winner, tournament_standings
 from kpf import BACK_STAGES, STAGES
-from admin import admin
+from admin import LEVEL_PRESETS, admin
 from clubs import CLUB_CITIES, CLUBS
 
 app = Flask(__name__)
@@ -44,9 +44,7 @@ oauth.register(
 RULES = ("Groups + knockout · 1 set to 6 · at 5-5 play to 7 · "
          "at 6-6 tie-break (7 points) · advantage at deuce")
 # used when a tournament has no levels in the database yet
-DEFAULT_LEVELS = ["Level 2.5 - 2.9", "Level 3 - 3.4", "Level 3.5 - 3.9",
-                  "Level 4 - 4.4", "Level 4.5+", "Mixed Intermediate Advanced",
-                  "Ladies Combo"]
+DEFAULT_LEVELS = LEVEL_PRESETS["Club levels"]
 TSHIRT_SIZES = ["XS", "S", "M", "L", "XL", "XXL"]
 PHONE_RE = re.compile(r"^\+?[\d\s-]{9,16}$")
 LEVEL_COLORS = ["#4caf50", "#3b82f6", "#a855f7", "#f97316",

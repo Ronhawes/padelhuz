@@ -1,21 +1,78 @@
-{% extends "base.html" %}
+{% extends "admin/base.html" %}
+{% block title %}Tournaments{% endblock %}
+{% set colors = ['#ff9a3d', '#e5484d', '#3b82f6', '#a855f7', '#14b8a6', '#eab308', '#ec4899'] %}
+{% macro group(key, title, icon, options) %}
+<fieldset>
+  <legend><i class="fa-solid {{ icon }}"></i>{{ title }}</legend>
+  {% for value, label in options.items() %}
+  <label><input type="checkbox" data-filter="{{ key }}" value="{{ value }}">{{ label }}
+    <span>{{ tours|selectattr(key, 'equalto', value)|list|length }}</span></label>
+  {% endfor %}
+</fieldset>
+{% endmacro %}
 {% block content %}
-<div class="wrap" style="padding: 24px 0">
-  <h1>Admin</h1>
-  <div class="adm-box">
-    <h2>News</h2>
-    <a class="chip" href="{{ url_for('admin.news') }}">Write and manage news posts</a>
-  </div>
-  {% for t in tours %}
-  <div class="adm-box">
-    <h2>{{ t.name }} <small>{{ t.format }}</small></h2>
-    {% if not t.levels %}<p class="muted">No categories yet.</p>{% endif %}
-    <div class="adm-chips">
-      {% for l in t.levels %}
-      <a class="chip" href="{{ url_for('admin.level', lid=l.id) }}">{{ l.name }} · {{ l.teams }} pairs</a>
+<div class="head"><h1>Tournaments</h1></div>
+<div class="browse">
+  <aside class="panel filters" aria-label="Filters">
+    {{ group('status', 'Status', 'fa-calendar', statuses) }}
+    {{ group('kind', 'Type', 'fa-layer-group', kinds) }}
+    {{ group('format', 'Format', 'fa-sitemap', formats) }}
+  </aside>
+  <div>
+    <div class="panel bar">
+      <div class="search"><i class="fa-solid fa-magnifying-glass"></i>
+        <input id="q" type="search" value="{{ q }}" placeholder="Filter by name or venue" aria-label="Filter by name or venue"></div>
+      <a class="btn primary" href="{{ url_for('admin.tour_add') }}"><i class="fa-solid fa-plus"></i>ADD</a>
+    </div>
+    <div class="cards">
+      {% for t in tours %}
+      <article class="tcard" style="--c: {{ colors[t.id % colors|length] }}" data-status="{{ t.status }}" data-kind="{{ t.kind }}"
+               data-format="{{ t.format }}" data-text="{{ (t.name ~ ' ' ~ (t.venue or ''))|lower }}">
+        <div class="pic">{{ t.name[:1]|upper }}{% if t.image_url %}<img src="{{ t.image_url }}" alt="" loading="lazy">{% endif %}</div>
+        <a class="icon-btn out" href="{{ url_for('tournament', tid=t.id) }}" target="_blank" rel="noopener" title="Open public page" aria-label="Open the public page of {{ t.name }}"><i class="fa-solid fa-arrow-up-right-from-square"></i></a>
+        <span class="kind">{{ kinds[t.kind] }}{% if t.format == 'kpf' %} · KPF{% endif %}{% if t.tier %} {{ t.tier }}{% endif %}</span>
+        <a class="name" href="{{ url_for('admin.tour', tid=t.id) }}">{{ t.name }}</a>
+        <div class="info">{{ fmt_range(t.start_date, t.end_date) }}{% if t.venue %} · {{ t.venue }}{% endif %}</div>
+        <div class="foot">
+          <span><span class="tag {{ t.status }}">{{ statuses[t.status] }}</span>
+            &nbsp;{% if t.kind == 'americano' %}{{ t.players }} players{% else %}{{ t.pairs }} pairs{% endif %}</span>
+          <button class="icon-btn" type="button" data-copy="{{ url_for('tournament', tid=t.id, _external=True) }}" title="Copy public link" aria-label="Copy the public link of {{ t.name }}"><i class="fa-regular fa-copy"></i></button>
+        </div>
+      </article>
       {% endfor %}
     </div>
+    <div class="empty" id="none" role="status" {{ 'hidden' if tours }}>{{ 'No tournaments match these filters.' if tours else 'No tournaments yet. Use ADD to create the first one.' }}</div>
   </div>
-  {% endfor %}
 </div>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  const q = document.getElementById('q'), none = document.getElementById('none');
+  const cards = [...document.querySelectorAll('.tcard')], boxes = [...document.querySelectorAll('[data-filter]')];
+  function apply() {
+    const text = q.value.trim().toLowerCase(), want = {};
+    boxes.filter(b => b.checked).forEach(b => (want[b.dataset.filter] ||= []).push(b.value));
+    let shown = 0;
+    cards.forEach(c => {
+      const ok = c.dataset.text.includes(text) && Object.entries(want).every(([k, v]) => v.includes(c.dataset[k]));
+      c.hidden = !ok; shown += ok;
+    });
+    none.hidden = shown > 0;
+  }
+  q.addEventListener('input', apply);
+  boxes.forEach(b => b.addEventListener('change', apply));
+  apply();
+  // a broken poster falls back to the first letter
+  document.querySelectorAll('.pic img').forEach(i => {
+    if (i.complete && !i.naturalWidth && i.currentSrc) i.remove();
+    else i.addEventListener('error', () => i.remove());
+  });
+  document.querySelectorAll('[data-copy]').forEach(b => b.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(b.dataset.copy); } catch (_) { prompt('Copy this link:', b.dataset.copy); return; }
+    b.firstElementChild.className = 'fa-solid fa-check';
+    setTimeout(() => { b.firstElementChild.className = 'fa-regular fa-copy'; }, 1500);
+  }));
+})();
+</script>
 {% endblock %}
