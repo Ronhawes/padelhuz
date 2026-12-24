@@ -119,6 +119,9 @@ td input { width: 100%; }
 .fields label small { font-weight: 400; }
 .fields .wide { grid-column: 1 / -1; }
 .fields input, .fields select { width: 100%; }
+.poster-pick { display: flex; align-items: flex-end; gap: 12px; }
+.poster-pick[hidden] { display: none; }
+.poster-pick img { width: 120px; aspect-ratio: 2 / 3; border-radius: 9px; object-fit: cover; }
 .split { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 18px; align-items: start; }
 .poster { display: block; width: 100%; max-height: 380px; margin-bottom: 16px; border-radius: 10px; object-fit: cover; }
 .facts { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin: 0; }

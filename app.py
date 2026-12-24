@@ -15,7 +15,8 @@ from authlib.integrations.flask_client import OAuth
 from flask import (Flask, Response, abort, flash, redirect, render_template,
                    request, session, url_for)
 from db import (auto_link, check_login_email, create_user, delete_account,
-                ensure_news_table, ensure_profile_columns, fetch_all,
+                ensure_news_table, ensure_posters_table,
+                ensure_profile_columns, fetch_all,
                 get_avatar, get_my_ranking, get_user, google_user, latest_news,
                 link_ranking, run, search_rankings, set_avatar, unlink_ranking,
                 update_profile, username_taken)
@@ -23,11 +24,13 @@ from draw import group_standings, parse_score, score_winner, tournament_standing
 from kpf import BACK_STAGES, STAGES
 from admin import LEVEL_PRESETS, admin
 from clubs import CLUB_CITIES, CLUBS
+from images import image_type
 
 app = Flask(__name__)
 app.secret_key = os.environ["SECRET_KEY"]
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
-app.config["MAX_CONTENT_LENGTH"] = 3 * 1024 * 1024  # profile photo uploads
+# 3 MB images (profile photos, posters) plus room for the other form fields
+app.config["MAX_CONTENT_LENGTH"] = 3 * 1024 * 1024 + 64 * 1024
 app.register_blueprint(admin)
 TZ = ZoneInfo("Africa/Nairobi")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -278,6 +281,7 @@ def google_login():
     if not os.environ.get("GOOGLE_CLIENT_ID"):
         return back_to(nxt, "login", "Google sign-in isn't set up yet.")
     session["next"] = nxt
+    session["google_signup"] = request.args.get("mode") == "signup"
     return oauth.google.authorize_redirect(
         url_for("google_callback", _external=True))
 
@@ -285,6 +289,7 @@ def google_login():
 @app.route("/auth/google/callback")
 def google_callback():
     nxt = safe_next(session.pop("next", None))
+    signing_up = session.pop("google_signup", False)
     try:
         token = oauth.google.authorize_access_token()
     except Exception as e:
@@ -295,6 +300,10 @@ def google_callback():
     if not email or not info.get("email_verified"):
         return back_to(nxt, "login", "Your Google email isn't verified.")
     try:
+        # logging in never creates an account, so a deleted one stays deleted
+        if not signing_up and not get_user(email):
+            return back_to(nxt, "signup", "No account uses that Google email. "
+                                          "Sign up to create one.")
         u, created = google_user(email, info.get("name") or email.split("@")[0])
         if created:
             auto_link(email, u["name"] or "")
@@ -320,6 +329,11 @@ try:
     ensure_news_table()
 except psycopg2.Error as e:
     print("Couldn't create the news table:", e)
+
+try:
+    ensure_posters_table()
+except psycopg2.Error as e:
+    print("Couldn't create the posters table:", e)
 
 
 # ---------- public pages ----------
@@ -743,16 +757,6 @@ def profile():
 
 
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.]{3,30}$")
-# first bytes of each allowed image format
-IMAGE_SIGS = {b"\x89PNG\r\n\x1a\n": "image/png", b"\xff\xd8\xff": "image/jpeg",
-              b"GIF87a": "image/gif", b"GIF89a": "image/gif"}
-
-
-def image_type(data):
-    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return "image/webp"
-    return next((t for sig, t in IMAGE_SIGS.items() if data.startswith(sig)),
-                None)
 
 
 @app.post("/profile/details")
@@ -799,6 +803,9 @@ def profile_photo():
 def too_large(e):
     if request.path == "/profile/photo":
         return redirect(url_for("profile", m="bigphoto"))
+    if request.endpoint in ("admin.tour_add", "admin.tour_edit"):
+        flash("That poster is too large. The limit is 3 MB.", "error")
+        return redirect(request.path)
     return "Upload too large.", 413
 
 
@@ -824,6 +831,18 @@ def user_avatar(uid):
         abort(404)
     resp = Response(bytes(rows[0]["avatar"]), mimetype=rows[0]["avatar_type"])
     # URLs carry ?v=avatar_v, so a new photo gets a new URL
+    resp.headers["Cache-Control"] = "public, max-age=31536000"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    return resp
+
+
+@app.route("/poster/<int:pid>")
+def poster(pid):
+    """Uploaded tournament poster. A new upload always gets a new id."""
+    rows = fetch_all("SELECT data, mime FROM posters WHERE id = %s", (pid,))
+    if not rows:
+        abort(404)
+    resp = Response(bytes(rows[0]["data"]), mimetype=rows[0]["mime"])
     resp.headers["Cache-Control"] = "public, max-age=31536000"
     resp.headers["X-Content-Type-Options"] = "nosniff"
     return resp

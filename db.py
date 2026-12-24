@@ -223,6 +223,16 @@ def ensure_news_table():
         "NOT NULL DEFAULT 'general'")
 
 
+def ensure_posters_table():
+    run("""
+        CREATE TABLE IF NOT EXISTS posters (
+            id SERIAL PRIMARY KEY,
+            data BYTEA NOT NULL,
+            mime TEXT NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )""")
+
+
 def latest_news(limit=6):
     return fetch_all("SELECT * FROM news ORDER BY created_at DESC, id DESC LIMIT %s",
                      (limit,))

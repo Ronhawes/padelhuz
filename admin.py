@@ -1,13 +1,15 @@
+import re
 import secrets
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
-from psycopg2 import errors as pg_errors
+from psycopg2 import Binary, errors as pg_errors
 from flask import (Blueprint, abort, flash, redirect, render_template,
                    request, session, url_for)
 
 from db import connection, fetch_all, run
 from draw import finish_match, make_draw, parse_score
+from images import image_type
 from kpf import make_kpf_draw, record_result
 
 admin = Blueprint("admin", __name__, url_prefix="/admin")
@@ -169,6 +171,36 @@ def tour_form(tour=None):
     return v, None
 
 
+def poster_upload():
+    """Reads the uploaded poster; returns ((data, mime) or None, error)."""
+    f = request.files.get("poster")
+    if not f or not f.filename:
+        return None, None
+    data = f.read()
+    mime = image_type(data)
+    if not mime:
+        return None, "The poster must be a PNG, JPG, GIF or WebP image."
+    return (data, mime), None
+
+
+def save_poster(cur, upload):
+    """Stores the image and returns its link on this site."""
+    cur.execute("INSERT INTO posters (data, mime) VALUES (%s, %s) RETURNING id",
+                (Binary(upload[0]), upload[1]))
+    return url_for("poster", pid=cur.fetchone()[0])
+
+
+def drop_poster(cur, url):
+    """Deletes an uploaded poster once no tournament or news post uses it."""
+    m = re.fullmatch(r"/poster/(\d+)", url or "")
+    if m:
+        cur.execute(
+            "DELETE FROM posters WHERE id = %s "
+            "AND NOT EXISTS (SELECT 1 FROM tournaments WHERE image_url = %s) "
+            "AND NOT EXISTS (SELECT 1 FROM news WHERE image_url = %s)",
+            (int(m[1]), url, url))
+
+
 def tour_params(v):
     return tuple(v[f] or None for f in TOUR_FIELDS)
 
@@ -205,6 +237,8 @@ def tour_add():
     if request.method == "GET":
         return render_tour_form(form={}, levels_text="")
     v, err = tour_form()
+    upload, upload_err = poster_upload()
+    err = err or upload_err
     levels_text = request.form.get("levels", "")
     levels = []
     if not err:
@@ -213,10 +247,14 @@ def tour_add():
         except ValueError as e:
             err = str(e)
     if err:
+        if upload:      # browsers don't keep a chosen file when the form reloads
+            err += " Then choose the poster again."
         flash(err, "error")
         return render_tour_form(form=v, levels_text=levels_text)
     # one transaction: the tournament and its categories, or nothing
     with connection() as conn, conn.cursor() as cur:
+        if upload:
+            v["image_url"] = save_poster(cur, upload)
         cur.execute(f"INSERT INTO tournaments ({', '.join(TOUR_FIELDS)}) "
                     f"VALUES ({', '.join(['%s'] * len(TOUR_FIELDS))}) RETURNING id",
                     tour_params(v))
@@ -250,11 +288,21 @@ def tour_edit(tid):
     if request.method == "GET":
         return render_tour_form(tour=t, form=t)
     v, err = tour_form(t)
+    upload, upload_err = poster_upload()
+    err = err or upload_err
     if err:
+        if upload:      # browsers don't keep a chosen file when the form reloads
+            err += " Then choose the poster again."
         flash(err, "error")
         return render_tour_form(tour=t, form=v)
-    run(f"UPDATE tournaments SET {', '.join(f + ' = %s' for f in TOUR_FIELDS)} "
-        "WHERE id = %s", tour_params(v) + (tid,))
+    with connection() as conn, conn.cursor() as cur:
+        if upload:
+            v["image_url"] = save_poster(cur, upload)
+        cur.execute(
+            f"UPDATE tournaments SET {', '.join(f + ' = %s' for f in TOUR_FIELDS)} "
+            "WHERE id = %s", tour_params(v) + (tid,))
+        if v["image_url"] != t["image_url"]:
+            drop_poster(cur, t["image_url"])
     flash("Tournament updated.", "ok")
     return redirect(url_for("admin.tour", tid=tid))
 
@@ -267,7 +315,9 @@ def tour_delete(tid):
         flash("This tournament has pairs, players, matches or registrations, "
               "so it can't be deleted.", "error")
         return redirect(url_for("admin.tour", tid=tid))
-    run("DELETE FROM tournaments WHERE id = %s", (tid,))
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute("DELETE FROM tournaments WHERE id = %s", (tid,))
+        drop_poster(cur, t["image_url"])
     flash(f"Deleted {t['name']}.", "ok")
     return redirect(url_for("admin.index"))
 

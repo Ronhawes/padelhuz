@@ -4,7 +4,7 @@
 {% block content %}
 <a class="crumb" href="{{ url_for('admin.tour', tid=tour.id) if tour else url_for('admin.index') }}"><i class="fa-solid fa-arrow-left"></i>{{ tour.name if tour else 'Tournaments' }}</a>
 <div class="head"><h1>{{ 'Edit tournament' if tour else 'New tournament' }}</h1></div>
-<form method="post" id="tform">
+<form method="post" id="tform" enctype="multipart/form-data">
   {{ csrf(csrf_token()) }}
   <div class="panel">
     <h2>Details</h2>
@@ -28,7 +28,14 @@
       <label>End date <input type="date" name="end_date" required value="{{ form.end_date or '' }}"></label>
       <label><span>Venue <small>(optional)</small></span> <input name="venue" maxlength="120" value="{{ form.venue or '' }}" placeholder="Padel 254, Gigiri"></label>
       <label><span>Entry fee per player <small>(optional)</small></span> <input name="entry_fee" maxlength="60" value="{{ form.entry_fee or '' }}" placeholder="KES 3,500"></label>
-      <label class="wide"><span>Poster image link <small>(optional)</small></span> <input name="image_url" value="{{ form.image_url or '' }}" placeholder="https://…"></label>
+      <div class="wide poster-pick" id="posterbox" hidden>
+        <img alt="Poster preview">
+        <button class="btn" type="button">Remove poster</button>
+      </div>
+      <label><span>Upload poster <small>(optional)</small></span> <input type="file" name="poster" accept="image/png,image/jpeg,image/gif,image/webp">
+        <small>PNG, JPG, GIF or WebP, up to 3 MB. Portrait (2:3) fits best.</small></label>
+      <label><span>Or poster image link <small>(optional)</small></span> <input name="image_url" value="{{ form.image_url or '' }}" placeholder="https://…">
+        <small>An uploaded image is used instead of the link.</small></label>
       <label class="wide"><span>Description <small>(optional)</small></span> <textarea name="description" rows="5">{{ form.description or '' }}</textarea></label>
     </div>
   </div>
@@ -66,6 +73,33 @@
     if (!f.end_date.value || f.end_date.value < f.start_date.value) f.end_date.value = f.start_date.value;
   });
   dates();
+  // poster preview: the chosen file first, otherwise the link
+  const box = document.getElementById('posterbox'), pic = box.querySelector('img');
+  let blob = '';
+  function preview() {
+    if (blob) URL.revokeObjectURL(blob);
+    const file = f.poster.files[0];
+    blob = file ? URL.createObjectURL(file) : '';
+    const src = blob || f.image_url.value.trim();
+    box.hidden = !src;
+    if (src) pic.src = src; else pic.removeAttribute('src');
+  }
+  pic.addEventListener('error', () => { box.hidden = true; });
+  f.poster.addEventListener('change', () => {
+    const file = f.poster.files[0];
+    if (file && file.size > 3 * 1024 * 1024) {
+      alert('That poster is too large. The limit is 3 MB.');
+      f.poster.value = '';
+    }
+    preview();
+  });
+  f.image_url.addEventListener('change', preview);
+  box.querySelector('button').addEventListener('click', () => {
+    f.poster.value = '';
+    f.image_url.value = '';
+    preview();
+  });
+  preview();
   document.querySelectorAll('[data-preset]').forEach(b => b.addEventListener('click', () => {
     if (!f.levels.value.trim() || confirm('Replace the categories you typed?')) f.levels.value = b.dataset.preset;
   }));
