@@ -20,10 +20,22 @@
           {% for k, label in formats.items() %}<option value="{{ k }}" {{ 'selected' if form.format == k }}>{{ label }}</option>{% endfor %}
         </select>
         <small>{% if tour and tour.format_locked %}Locked: a draw already exists.{% else %}The KPF draw needs 16 to 32 pairs per category.{% endif %}</small></label>
-      <label data-for="kpf"><span>KPF tier <small>(optional)</small></span>
+      <label data-for="kpf"><span>KPF tier <small>(needed for ranking points)</small></span>
         <select name="tier"><option value="">None</option>
           {% for t in tiers %}<option {{ 'selected' if form.tier == t }}>{{ t }}</option>{% endfor %}
         </select></label>
+      <label data-for="americano">Individual or team
+        <select name="am_mode" {{ 'disabled' if tour and tour.kind_locked }}>
+          {% for k, label in am_modes.items() %}<option value="{{ k }}" {{ 'selected' if form.am_mode == k }}>{{ label }}</option>{% endfor %}
+        </select>
+        <small>{% if tour and tour.kind_locked %}Locked: players already exist.{% else %}Individual: everyone scores for themselves. Team: pairs score together.{% endif %}</small></label>
+      <label data-for="americano">Number of players <input type="number" name="am_players" min="4" max="{{ max_players }}" required value="{{ form.am_players or 8 }}">
+        <small>Per category.</small></label>
+      <label data-for="americano">Number of courts <input type="number" name="am_courts" min="1" max="{{ max_players // 4 }}" required value="{{ form.am_courts or 2 }}">
+        <small id="courthint">Each court needs 4 players.</small></label>
+      <label data-for="americano">Points per match <input type="number" name="am_points" min="1" max="999" list="pointlist" value="{{ (form.am_points or '') if 'am_points' in form else 24 }}" {{ 'disabled' if tour and tour.am_scored }}>
+        <datalist id="pointlist"><option>16</option><option>21</option><option>24</option><option>32</option></datalist>
+        <small>{% if tour and tour.am_scored %}Locked: scores have been entered.{% else %}Usually 16, 21, 24 or 32. Leave empty for timed matches.{% endif %}</small></label>
       <label>Start date <input type="date" name="start_date" required value="{{ form.start_date or '' }}"></label>
       <label>End date <input type="date" name="end_date" required value="{{ form.end_date or '' }}"></label>
       <label><span>Venue <small>(optional)</small></span> <input name="venue" maxlength="120" value="{{ form.venue or '' }}" placeholder="Padel 254, Gigiri"></label>
@@ -59,10 +71,28 @@
 <script>
 (function () {
   const f = document.getElementById('tform').elements;
+  function courts() {
+    const most = Math.floor(f.am_players.value / 4) || 1;
+    f.am_courts.max = most;
+    f.am_players.step = f.am_mode.value === 'team' ? 2 : 1;
+    document.getElementById('courthint').textContent =
+      `Each court needs 4 players, so up to ${most} here.`;
+  }
+  f.am_players.addEventListener('input', courts);
+  f.am_mode.addEventListener('change', courts);
   function sync() {
     const tour = f.kind.value === 'tournament';
     document.querySelector('[data-for=tournament]').hidden = !tour;
     document.querySelector('[data-for=kpf]').hidden = !(tour && f.format.value === 'kpf');
+    // hidden number fields must not block the form
+    document.querySelectorAll('[data-for=americano]').forEach(l => {
+      l.hidden = tour;
+      l.querySelectorAll('input').forEach(i => {
+        i.dataset.locked ??= i.disabled ? '1' : '';
+        i.disabled = tour || i.dataset.locked === '1';
+      });
+    });
+    courts();
   }
   f.kind.addEventListener('change', sync);
   f.format.addEventListener('change', sync);

@@ -37,24 +37,25 @@
       </div>
     </div>
 
+    <div id="live">
     {% if not board %}
       <p class="muted">No players have been added to this category yet.</p>
 
     {% elif view == 'board' %}
     <div class="gcard" style="margin-top: 18px">
       <table class="gt">
-        <thead><tr><th>#</th><th>Player</th><th>P</th><th>W</th><th class="w">Points</th></tr></thead>
+        <thead><tr><th>#</th><th>{{ 'Team' if team else 'Player' }}</th><th>P</th><th>W</th><th>+/-</th><th class="w">Points</th></tr></thead>
         <tbody>
           {% for r in board %}
           <tr class="{{ 'top' if r.rank == 1 and r.played > 0 }}">
             <td>{{ r.rank }}</td><td class="pair">{{ r.name }}</td>
-            <td>{{ r.played }}</td><td>{{ r.wins }}</td><td class="w">{{ r.points }}</td>
+            <td>{{ r.played }}</td><td>{{ r.wins }}</td><td>{{ '%+d' % r.diff if r.diff else 0 }}</td><td class="w">{{ r.points }}</td>
           </tr>
           {% endfor %}
         </tbody>
       </table>
     </div>
-    <p class="legend">P = matches played · W = matches won · Points = total games won across all rounds. Equal points share a rank.</p>
+    <p class="legend">P = matches played · W = matches won · +/- = point difference · Points = all points your teams won. Ties are split by wins, then point difference.</p>
 
     {% else %}
       {% for rn, items in rounds %}
@@ -74,6 +75,24 @@
       {% else %}
       <p class="muted" style="margin-top: 24px">No rounds have been scheduled yet.</p>
       {% endfor %}
+    {% endif %}
+    </div>
+    {% if current.done < current.total %}
+    <script>
+    // picks up new scores while matches are still being played
+    (function poll() {
+      setTimeout(async () => {
+        try {
+          if (!document.hidden) {
+            const r = await fetch(location.href);
+            const fresh = r.ok && new DOMParser().parseFromString(await r.text(), 'text/html').getElementById('live');
+            if (fresh) document.getElementById('live').innerHTML = fresh.innerHTML;
+          }
+        } catch (_) {}
+        poll();
+      }, 20000);
+    })();
+    </script>
     {% endif %}
   {% endif %}
 </div>

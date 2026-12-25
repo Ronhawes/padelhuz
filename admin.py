@@ -7,10 +7,14 @@ from psycopg2 import Binary, errors as pg_errors
 from flask import (Blueprint, abort, flash, redirect, render_template,
                    request, session, url_for)
 
+from americano import (MAX_PLAYERS, MAX_ROUNDS, MIN_PLAYERS, default_rounds,
+                       group_teams, leaderboard, make_rounds, make_team_schedule,
+                       parse_points)
 from db import connection, fetch_all, run
 from draw import finish_match, make_draw, parse_score
 from images import image_type
 from kpf import make_kpf_draw, record_result
+from ranking import level_class, update_results
 
 admin = Blueprint("admin", __name__, url_prefix="/admin")
 NAIROBI = ZoneInfo("Africa/Nairobi")
@@ -65,12 +69,23 @@ def parse_pairs(text):
 
 def level_info(lid):
     rows = fetch_all(
-        "SELECT l.id, l.name, t.id AS tid, t.name AS tname, t.format, t.kind "
+        "SELECT l.id, l.name, t.id AS tid, t.name AS tname, t.format, t.kind, "
+        "t.am_mode, t.am_players, t.am_points, t.am_courts "
         "FROM levels l JOIN tournaments t ON t.id = l.tournament_id WHERE l.id = %s",
         (lid,))
     if not rows:
         abort(404)
     return rows[0]
+
+
+def refresh_ranking(tid, fmt):
+    """Rebuilds the ranking points after a change to a KPF tournament."""
+    if fmt != "kpf":
+        return
+    try:
+        update_results(tid)
+    except Exception as e:      # the change itself is already saved
+        flash(f"Saved, but the KPF ranking wasn't updated: {e}. Save it again.", "error")
 
 
 def has_matches(lid):
@@ -86,6 +101,8 @@ def back(lid):
 KINDS = {"tournament": "Tournament", "americano": "Americano"}
 FORMATS = {"groups": "Groups + knockout", "kpf": "KPF main + back draw"}
 TIERS = ("2K", "5K", "10K")
+AM_MODES = {"individual": "Individual (partners change)",
+            "team": "Team (fixed partners)"}
 STATUSES = {"live": "Live now", "upcoming": "Upcoming", "finished": "Finished"}
 # starting points offered on the "new tournament" form
 LEVEL_PRESETS = {
@@ -98,7 +115,8 @@ LEVEL_PRESETS = {
                        "F4 - Intermediate", "F5 - Developing"],
 }
 TOUR_FIELDS = ("name", "kind", "format", "tier", "start_date", "end_date", "venue",
-               "entry_fee", "image_url", "description")
+               "entry_fee", "image_url", "description",
+               "am_mode", "am_players", "am_points", "am_courts")
 
 TOUR_SQL = (
     "SELECT t.*, "
@@ -107,6 +125,11 @@ TOUR_SQL = (
     "   WHERE l.tournament_id = t.id) AS pairs, "
     "(SELECT count(*) FROM americano_players p JOIN levels l ON l.id = p.level_id "
     "   WHERE l.tournament_id = t.id) AS players, "
+    "(SELECT COALESCE(max(c), 0) FROM (SELECT count(*) AS c FROM americano_players p "
+    "   JOIN levels l ON l.id = p.level_id WHERE l.tournament_id = t.id "
+    "   GROUP BY l.id) x) AS largest_level, "
+    "EXISTS (SELECT 1 FROM americano_matches a JOIN levels l ON l.id = a.level_id "
+    "   WHERE l.tournament_id = t.id AND a.score_a IS NOT NULL) AS am_scored, "
     "(SELECT count(*) FROM matches m WHERE m.tournament_id = t.id) AS matches, "
     "(SELECT count(*) FROM registrations r WHERE r.tournament_id = t.id) "
     "   AS registrations FROM tournaments t ")
@@ -135,6 +158,32 @@ def clean_line(text):
     return " ".join(text.split())
 
 
+def americano_settings(v, tour):
+    """Checks the Americano fields of the form in place; returns an error or None."""
+    if tour and tour["kind_locked"]:
+        v["am_mode"] = tour["am_mode"] or "individual"
+    if tour and tour["am_scored"]:
+        v["am_points"] = str(tour["am_points"] or "")
+    if v["am_mode"] not in AM_MODES:
+        return "Choose an individual or a team Americano."
+    for f in ("am_players", "am_points", "am_courts"):
+        if v[f] and not (v[f].isascii() and v[f].isdigit() and len(v[f]) <= 3):
+            return "Players, points and courts must be whole numbers."
+    players, courts = int(v["am_players"] or 0), int(v["am_courts"] or 0)
+    if not MIN_PLAYERS <= players <= MAX_PLAYERS:
+        return f"An Americano needs {MIN_PLAYERS} to {MAX_PLAYERS} players."
+    if v["am_mode"] == "team" and players % 2:
+        return "A team Americano needs an even number of players."
+    if tour and players < tour["largest_level"]:
+        return f"A category already has {tour['largest_level']} players."
+    if not 1 <= courts <= players // 4:
+        return (f"{players} players can fill 1 to {players // 4} court(s): "
+                "each court needs 4 players.")
+    if v["am_points"] and int(v["am_points"]) < 1:
+        return "Points per match must be at least 1, or empty for timed matches."
+    return None
+
+
 def tour_form(tour=None):
     """Reads the tournament form; returns (values, error)."""
     v = {f: request.form.get(f, "").strip() for f in TOUR_FIELDS}
@@ -145,6 +194,8 @@ def tour_form(tour=None):
         v["format"] = tour["format"]
     if v["kind"] == "americano":        # draw formats only apply to tournaments
         v["format"] = "groups"
+    else:
+        v.update(am_mode="", am_players="", am_points="", am_courts="")
     if v["format"] != "kpf":
         v["tier"] = ""
     if not v["name"]:
@@ -153,6 +204,10 @@ def tour_form(tour=None):
         return v, "Keep the name under 120 characters."
     if v["kind"] not in KINDS or v["format"] not in FORMATS:
         return v, "Pick a type and a format from the list."
+    if v["kind"] == "americano":
+        err = americano_settings(v, tour)
+        if err:
+            return v, err
     if v["tier"] and v["tier"] not in TIERS:
         return v, "Pick a KPF tier from the list."
     try:
@@ -219,7 +274,8 @@ def parse_levels(text):
 
 def render_tour_form(**ctx):
     return render_template("admin/tournament_form.html", kinds=KINDS, formats=FORMATS,
-                           tiers=TIERS, presets=LEVEL_PRESETS, **ctx)
+                           tiers=TIERS, presets=LEVEL_PRESETS, am_modes=AM_MODES,
+                           max_players=MAX_PLAYERS, **ctx)
 
 
 @admin.route("/")
@@ -276,10 +332,16 @@ def tour(tid):
         "(SELECT count(*) FROM matches m WHERE m.level_id = l.id "
         "   AND m.status IN ('scheduled', 'live', 'finished')) AS total, "
         "(SELECT count(*) FROM matches m WHERE m.level_id = l.id "
-        "   AND m.status = 'finished') AS done "
+        "   AND m.status = 'finished') AS done, "
+        "(SELECT count(*) FROM americano_matches a WHERE a.level_id = l.id) AS am_total, "
+        "(SELECT count(*) FROM americano_matches a WHERE a.level_id = l.id "
+        "   AND a.score_a IS NOT NULL) AS am_done "
         "FROM levels l WHERE l.tournament_id = %s ORDER BY l.sort_order, l.id", (tid,))
     return render_template("admin/tournament.html", tour=t, levels=levels,
-                           kinds=KINDS, formats=FORMATS, statuses=STATUSES)
+                           kinds=KINDS, formats=FORMATS, statuses=STATUSES,
+                           am_modes=AM_MODES,
+                           unranked=[l["name"] for l in levels
+                                     if not level_class(l["name"])])
 
 
 @admin.route("/tournament/<int:tid>/edit", methods=["GET", "POST"])
@@ -303,6 +365,7 @@ def tour_edit(tid):
             "WHERE id = %s", tour_params(v) + (tid,))
         if v["image_url"] != t["image_url"]:
             drop_poster(cur, t["image_url"])
+    refresh_ranking(tid, v["format"])     # the tier or dates may have changed
     flash("Tournament updated.", "ok")
     return redirect(url_for("admin.tour", tid=tid))
 
@@ -364,6 +427,7 @@ def level_rename(lid):
                 cur.execute("UPDATE registrations SET level_name = %s "
                             "WHERE tournament_id = %s AND level_name = %s",
                             (name, info["tid"], info["name"]))
+            refresh_ranking(info["tid"], info["format"])
             flash("Category renamed.", "ok")
         except pg_errors.UniqueViolation:
             flash("Another category already has that name.", "error")
@@ -390,6 +454,8 @@ def level_delete(lid):
 @admin.route("/level/<int:lid>")
 def level(lid):
     info = level_info(lid)
+    if info["kind"] == "americano":
+        return americano_level(info)
     teams = fetch_all("SELECT * FROM teams WHERE level_id = %s ORDER BY "
                       "seed NULLS LAST, player1", (lid,))
     matches = fetch_all(
@@ -431,7 +497,9 @@ def teams_add(lid):
 
 @admin.post("/team/<int:tid>/edit")
 def team_edit(tid):
-    rows = fetch_all("SELECT level_id FROM teams WHERE id = %s", (tid,))
+    rows = fetch_all("SELECT x.level_id, t.id AS tour_id, t.format FROM teams x "
+                     "JOIN levels l ON l.id = x.level_id "
+                     "JOIN tournaments t ON t.id = l.tournament_id WHERE x.id = %s", (tid,))
     if not rows:
         abort(404)
     p1 = request.form.get("player1", "").strip()
@@ -442,6 +510,7 @@ def team_edit(tid):
     else:
         run("UPDATE teams SET player1 = %s, player2 = %s, seed = %s WHERE id = %s",
             (p1, p2, int(seed) if seed else None, tid))
+        refresh_ranking(rows[0]["tour_id"], rows[0]["format"])
         flash("Pair updated.", "ok")
     return back(rows[0]["level_id"])
 
@@ -492,7 +561,7 @@ def draw_reset(lid):
 
 def get_match(mid):
     rows = fetch_all(
-        "SELECT m.id, m.level_id, m.team1_id, m.team2_id, t.format "
+        "SELECT m.id, m.level_id, m.tournament_id, m.team1_id, m.team2_id, t.format "
         "FROM matches m JOIN tournaments t ON t.id = m.tournament_id WHERE m.id = %s",
         (mid,))
     if not rows:
@@ -517,6 +586,8 @@ def match_score(mid):
         flash("Score saved.", "ok")
     except Exception as e:
         flash(f"Score not saved: {e}", "error")
+        return back(m["level_id"])
+    refresh_ranking(m["tournament_id"], m["format"])
     return back(m["level_id"])
 
 
@@ -529,6 +600,192 @@ def match_schedule(mid):
         (court, (when + "+03") if when else None, mid))
     flash("Court and time saved.", "ok")
     return back(m["level_id"])
+
+
+# ---------- americano ----------
+
+def americano_level(info):
+    team = info["am_mode"] == "team"
+    players = fetch_all("SELECT id, name, team_no FROM americano_players "
+                        "WHERE level_id = %s ORDER BY team_no, lower(name)", (info["id"],))
+    matches = fetch_all("SELECT * FROM americano_match_details WHERE level_id = %s "
+                        "ORDER BY round_no, id", (info["id"],))
+    rounds = {}
+    for m in matches:
+        rounds.setdefault(m["round_no"], []).append(m)
+    most = len(players) // 4
+    courts = min(info["am_courts"] or most, most)
+    suggested = 0
+    if courts and not matches:
+        suggested = (len(make_team_schedule(group_teams(players), courts)) if team
+                     else default_rounds(len(players), courts))
+    return render_template("admin/americano.html", info=info, players=players, team=team,
+                           board=leaderboard(players, matches, team),
+                           rounds=list(rounds.items()), max_rounds=MAX_ROUNDS,
+                           courts=courts, max_courts=most, default_rounds=suggested)
+
+
+def americano_info(lid):
+    info = level_info(lid)
+    if info["kind"] != "americano":
+        abort(404)
+    return info
+
+
+def has_rounds(lid):
+    return bool(fetch_all("SELECT 1 FROM americano_matches WHERE level_id = %s LIMIT 1",
+                          (lid,)))
+
+
+def get_player(pid):
+    rows = fetch_all("SELECT * FROM americano_players WHERE id = %s", (pid,))
+    if not rows:
+        abort(404)
+    return rows[0]
+
+
+def parse_players(text, team):
+    """One player per line, or one 'Player 1 / Player 2' team per line."""
+    out, seen = [], set()
+    for raw in text.splitlines():
+        if not raw.strip():
+            continue
+        unit = [clean_line(x) for x in raw.split("/")] if team else [clean_line(raw)]
+        if team and (len(unit) != 2 or not all(unit)):
+            raise ValueError(f"Use 'Player 1 / Player 2': {clean_line(raw)[:80]}")
+        for name in unit:
+            if len(name) > 80:
+                raise ValueError(f"Keep names under 80 characters: {name[:40]}…")
+            if name.lower() in seen:
+                raise ValueError(f"{name} is in the list twice")
+            seen.add(name.lower())
+        out.append(unit)
+    if not out:
+        raise ValueError("Nothing to add")
+    return out
+
+
+@admin.post("/level/<int:lid>/players/add")
+def americano_players_add(lid):
+    info = americano_info(lid)
+    if has_rounds(lid):
+        flash("Rounds already exist. Reset them before adding players.", "error")
+        return back(lid)
+    team = info["am_mode"] == "team"
+    try:
+        units = parse_players(request.form.get("players", ""), team)
+        have = fetch_all("SELECT name, team_no FROM americano_players "
+                         "WHERE level_id = %s", (lid,))
+        taken = {r["name"].lower() for r in have}
+        for name in (n for unit in units for n in unit):
+            if name.lower() in taken:
+                raise ValueError(f"{name} is already in this category")
+        count, limit = sum(map(len, units)), info["am_players"] or MAX_PLAYERS
+        if len(have) + count > limit:
+            raise ValueError(f"This Americano is for {limit} players and there is room "
+                             f"for {max(limit - len(have), 0)} more. You can change the "
+                             "number under Edit")
+    except ValueError as e:
+        flash(f"No players added. {e}.", "error")
+        return back(lid)
+    number = max((r["team_no"] or 0 for r in have), default=0)
+    try:
+        with connection() as conn, conn.cursor() as cur:
+            for i, unit in enumerate(units, number + 1):
+                for name in unit:
+                    cur.execute("INSERT INTO americano_players (level_id, name, team_no) "
+                                "VALUES (%s, %s, %s)", (lid, name, i if team else None))
+        flash(f"Added {count} player(s).", "ok")
+    except pg_errors.UniqueViolation:
+        flash("No players added. One of them is already in this category.", "error")
+    return back(lid)
+
+
+@admin.post("/player/<int:pid>/edit")
+def americano_player_edit(pid):
+    p = get_player(pid)
+    name = clean_line(request.form.get("name", ""))
+    if not name or len(name) > 80:
+        flash("A player needs a name of up to 80 characters.", "error")
+    elif fetch_all("SELECT 1 FROM americano_players WHERE level_id = %s AND id <> %s "
+                   "AND lower(name) = lower(%s)", (p["level_id"], pid, name)):
+        flash("Another player already has that name.", "error")
+    else:
+        run("UPDATE americano_players SET name = %s WHERE id = %s", (name, pid))
+        flash("Player updated.", "ok")
+    return back(p["level_id"])
+
+
+@admin.post("/player/<int:pid>/delete")
+def americano_player_delete(pid):
+    p = get_player(pid)
+    # deleting a player would cascade to their matches
+    if has_rounds(p["level_id"]):
+        flash("Rounds already exist. Reset them before removing a player.", "error")
+    else:
+        # in a team Americano the partner goes too
+        run("DELETE FROM americano_players WHERE id = %s OR (level_id = %s "
+            "AND team_no = %s)", (pid, p["level_id"], p["team_no"]))
+        flash("Team removed." if p["team_no"] else "Player removed.", "ok")
+    return back(p["level_id"])
+
+
+@admin.post("/level/<int:lid>/rounds")
+def americano_draw(lid):
+    info = americano_info(lid)
+    try:
+        rounds, matches = make_rounds(lid, request.form.get("courts", type=int),
+                                      request.form.get("rounds", type=int),
+                                      info["am_mode"] == "team")
+        flash(f"Created {rounds} rounds with {matches} matches.", "ok")
+    except ValueError as e:
+        flash(f"Could not make the rounds: {e}.", "error")
+    return back(lid)
+
+
+@admin.post("/level/<int:lid>/rounds/reset")
+def americano_reset(lid):
+    americano_info(lid)
+    if fetch_all("SELECT 1 FROM americano_matches WHERE level_id = %s "
+                 "AND score_a IS NOT NULL LIMIT 1", (lid,)):
+        flash("Scores have been entered, so the rounds can't be reset. "
+              "Clear the scores first.", "error")
+    else:
+        run("DELETE FROM americano_matches WHERE level_id = %s", (lid,))
+        flash("Rounds reset. You can now edit players.", "ok")
+    return back(lid)
+
+
+@admin.post("/americano-match/<int:mid>/score")
+def americano_score(mid):
+    rows = fetch_all("SELECT m.level_id, t.am_points FROM americano_matches m "
+                     "JOIN levels l ON l.id = m.level_id "
+                     "JOIN tournaments t ON t.id = l.tournament_id WHERE m.id = %s", (mid,))
+    if not rows:
+        abort(404)
+    lid, points = rows[0]["level_id"], rows[0]["am_points"]
+    try:
+        a, b = parse_points(request.form.get("score_a", ""),
+                            request.form.get("score_b", ""), points)
+    except ValueError as e:
+        flash(f"Score not saved: {e}.", "error")
+        return back(lid)
+    run("UPDATE americano_matches SET score_a = %s, score_b = %s WHERE id = %s",
+        (a, b, mid))
+    if a is None:
+        flash("Score cleared.", "ok")
+        return back(lid)
+    flash("Score saved.", "ok")
+    if points:
+        return redirect(url_for("admin.level", lid=lid, _anchor=f"m{mid}"))
+    # timed matches can end on any total, so this only points out likely typos
+    totals = {r["total"] for r in fetch_all(
+        "SELECT DISTINCT score_a + score_b AS total FROM americano_matches "
+        "WHERE level_id = %s AND id <> %s AND score_a IS NOT NULL", (lid, mid))}
+    if len(totals) == 1 and a + b not in totals:
+        flash(f"Check it: this match adds up to {a + b} points, the others to "
+              f"{totals.pop()}. That's fine if you play to a timer.", "error")
+    return redirect(url_for("admin.level", lid=lid, _anchor=f"m{mid}"))
 
 
 # ---------- news ----------

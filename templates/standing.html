@@ -2,14 +2,41 @@
 {% block content %}
 <div class="wrap">
   <h1>KPF Rankings</h1>
-  <p class="sub">{% if updated %}Last updated {{ updated.strftime('%d %B %Y') }}{% else %}No rankings published yet{% endif %}</p>
+  <div id="live">
+  {% if view == 'live' %}
+  <p class="sub">Live · {% for t in live_tours %}{{ t.name }} ({{ t.tier }}){{ ', ' if not loop.last }}{% endfor %} · changes with every score</p>
+  {% else %}
+  <p class="sub">{% if updated %}Updated after the tournament that ended {{ updated.strftime('%d %B %Y') }}{% else %}Rankings start afresh in January 2027. They fill in after the first KPF tournament.{% endif %}</p>
+  {% endif %}
 
   <div class="tabs">
-    <a href="{{ url_for('standing', c='men') }}" class="{{ 'active' if cat == 'men' }}">Men</a>
-    <a href="{{ url_for('standing', c='women') }}" class="{{ 'active' if cat == 'women' }}">Women</a>
+    <a href="{{ url_for('standing', c='men', v=view) }}" class="{{ 'active' if cat == 'men' }}">Men</a>
+    <a href="{{ url_for('standing', c='women', v=view) }}" class="{{ 'active' if cat == 'women' }}">Women</a>
   </div>
+  {% if live_tours %}
+  <div class="tabs">
+    <a href="{{ url_for('standing', c=cat, v='live') }}" class="{{ 'active' if view == 'live' }}">Live ranking</a>
+    <a href="{{ url_for('standing', c=cat, v='official') }}" class="{{ 'active' if view == 'official' }}">Official ranking</a>
+  </div>
+  {% endif %}
 
-  {% if rows %}
+  {% if rows and view == 'live' %}
+  <div style="overflow-x: auto">
+  <table class="rank">
+    <thead><tr><th>#</th><th>Move</th><th>Player</th><th>This tournament</th><th class="pts">Points</th></tr></thead>
+    <tbody>
+      {% for r in rows %}
+      <tr><td class="num">{{ r.rank }}</td>
+        <td>{% if r.move is none %}New{% elif r.move > 0 %}<span aria-label="up {{ r.move }}">▲ {{ r.move }}</span>{% elif r.move < 0 %}<span aria-label="down {{ -r.move }}">▼ {{ -r.move }}</span>{% else %}–{% endif %}</td>
+        <td>{{ r.player }}</td>
+        <td>{% if r.gain %}+{{ r.gain }} <small class="muted">{{ r.reached|join(', ') }}</small>{% else %}–{% endif %}</td>
+        <td class="pts">{{ r.points }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <p class="muted">Players earn the points of the best stage they reach, in the Main or Back Draw. The official ranking is updated when the tournament is over.</p>
+  {% elif rows %}
   <table class="rank">
     <thead><tr><th>#</th><th>Player</th><th>Tournaments</th><th class="pts">Points</th></tr></thead>
     <tbody>
@@ -19,7 +46,25 @@
     </tbody>
   </table>
   {% else %}
-  <p class="muted">No rankings available for this category yet.</p>
+  <p class="muted">{{ 'No scores yet. Players appear here after their first match.' if view == 'live' else 'No rankings available for this category yet.' }}</p>
   {% endif %}
+  </div>
 </div>
+{% if view == 'live' %}
+<script>
+// picks up new scores without reloading the page
+(function poll() {
+  setTimeout(async () => {
+    try {
+      if (!document.hidden) {
+        const r = await fetch(location.href);
+        const fresh = r.ok && new DOMParser().parseFromString(await r.text(), 'text/html').getElementById('live');
+        if (fresh) document.getElementById('live').innerHTML = fresh.innerHTML;
+      }
+    } catch (_) {}
+    poll();
+  }, 20000);
+})();
+</script>
+{% endif %}
 {% endblock %}

@@ -129,9 +129,54 @@ def check_login_email(email, password):
     return u if ok else None
 
 
+# A tournament is final the day after it ends, or on its last day once every
+# category has a draw and every match has a score.
+FINAL_TOURNAMENTS = """
+    SELECT t.id FROM tournaments t
+    WHERE t.end_date < (now() AT TIME ZONE 'Africa/Nairobi')::date
+       OR (t.end_date = (now() AT TIME ZONE 'Africa/Nairobi')::date
+           AND EXISTS (SELECT 1 FROM matches m WHERE m.tournament_id = t.id)
+           AND NOT EXISTS (SELECT 1 FROM matches m WHERE m.tournament_id = t.id
+                           AND m.status IN ('scheduled', 'live'))
+           AND NOT EXISTS (SELECT 1 FROM levels l JOIN teams x ON x.level_id = l.id
+                           WHERE l.tournament_id = t.id AND NOT EXISTS
+                             (SELECT 1 FROM matches m WHERE m.level_id = l.id)))"""
+
+# The published KPF ranking: each player's best result per finished tournament, added
+# up. Used as a subquery with the columns the old rankings table had. ranking.py does
+# the same sums for the live ranking.
+OFFICIAL_RANKING = f"""
+    SELECT category, rank() OVER (PARTITION BY category ORDER BY sum(points) DESC)::int
+             AS rank,
+           (array_agg(player ORDER BY tournament_id DESC))[1] AS player,
+           sum(points)::int AS points, count(*)::int AS tournaments,
+           max(end_date) AS updated_on
+    FROM (SELECT DISTINCT ON (k.category, lower(k.player), k.tournament_id)
+                 k.category, k.player, k.tournament_id, k.points, t.end_date
+          FROM kpf_results k JOIN tournaments t ON t.id = k.tournament_id
+          WHERE k.tournament_id IN ({FINAL_TOURNAMENTS})
+          ORDER BY k.category, lower(k.player), k.tournament_id, k.points DESC) best
+    GROUP BY category, lower(player)"""
+
+
+def ensure_kpf_results_table():
+    """Ranking points per player and category of each KPF tournament (ranking.py)."""
+    run("""
+        CREATE TABLE IF NOT EXISTS kpf_results (
+            id SERIAL PRIMARY KEY,
+            tournament_id INTEGER NOT NULL REFERENCES tournaments(id) ON DELETE CASCADE,
+            level_id INTEGER NOT NULL REFERENCES levels(id) ON DELETE CASCADE,
+            category TEXT NOT NULL,
+            player TEXT NOT NULL,
+            reached TEXT NOT NULL,
+            points INTEGER NOT NULL
+        );
+        ALTER TABLE kpf_results ENABLE ROW LEVEL SECURITY""")
+
+
 def find_ranking_matches(name):
     return fetch_all(
-        "SELECT DISTINCT category, player FROM rankings "
+        f"SELECT DISTINCT category, player FROM ({OFFICIAL_RANKING}) r "
         "WHERE lower(trim(player)) = lower(trim(%s))", (name,))
 
 
@@ -142,7 +187,7 @@ def search_rankings(q, limit=12):
         "r.rank, r.points, "
         "EXISTS (SELECT 1 FROM app_users u WHERE u.ranking_category = r.category "
         "  AND lower(u.ranking_player) = lower(r.player)) AS taken "
-        "FROM rankings r WHERE r.player ILIKE %s "
+        f"FROM ({OFFICIAL_RANKING}) r WHERE r.player ILIKE %s "
         "ORDER BY r.category, lower(r.player), r.rank LIMIT %s",
         (like, limit))
 
@@ -152,7 +197,7 @@ def link_ranking(email, player, category):
     if category not in ("men", "women"):
         return False
     rows = fetch_all(
-        "SELECT player FROM rankings WHERE category = %s "
+        f"SELECT player FROM ({OFFICIAL_RANKING}) r WHERE category = %s "
         "AND lower(player) = lower(%s) LIMIT 1", (category, player))
     if not rows:
         return False
@@ -171,6 +216,7 @@ def unlink_ranking(email):
 
 def get_my_ranking(email):
     rows = fetch_all(
+        f"WITH rankings AS ({OFFICIAL_RANKING}) "
         "SELECT u.ranking_player AS player, u.ranking_category AS category, "
         "r.rank, r.points, r.tournaments, "
         "(SELECT count(*) FROM rankings x WHERE x.category = u.ranking_category) AS total "
@@ -231,6 +277,16 @@ def ensure_posters_table():
             mime TEXT NOT NULL,
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         )""")
+
+
+def ensure_americano_columns():
+    """Settings chosen when an Americano is created. am_points stays empty when
+    matches are played to a timer; team_no is only used by team Americanos."""
+    run("ALTER TABLE tournaments ADD COLUMN IF NOT EXISTS am_mode TEXT, "
+        "ADD COLUMN IF NOT EXISTS am_players INTEGER, "
+        "ADD COLUMN IF NOT EXISTS am_points INTEGER, "
+        "ADD COLUMN IF NOT EXISTS am_courts INTEGER")
+    run("ALTER TABLE americano_players ADD COLUMN IF NOT EXISTS team_no INTEGER")
 
 
 def latest_news(limit=6):

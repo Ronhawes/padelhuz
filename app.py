@@ -14,7 +14,8 @@ import psycopg2
 from authlib.integrations.flask_client import OAuth
 from flask import (Flask, Response, abort, flash, redirect, render_template,
                    request, session, url_for)
-from db import (auto_link, check_login_email, create_user, delete_account,
+from db import (OFFICIAL_RANKING, auto_link, check_login_email, create_user, delete_account,
+                ensure_americano_columns, ensure_kpf_results_table,
                 ensure_news_table, ensure_posters_table,
                 ensure_profile_columns, fetch_all,
                 get_avatar, get_my_ranking, get_user, google_user, latest_news,
@@ -23,8 +24,10 @@ from db import (auto_link, check_login_email, create_user, delete_account,
 from draw import group_standings, parse_score, score_winner, tournament_standings
 from kpf import BACK_STAGES, STAGES
 from admin import LEVEL_PRESETS, admin
+from americano import leaderboard
 from clubs import CLUB_CITIES, CLUBS
 from images import image_type
+from ranking import live_ranking, live_tournaments
 
 app = Flask(__name__)
 app.secret_key = os.environ["SECRET_KEY"]
@@ -335,6 +338,16 @@ try:
 except psycopg2.Error as e:
     print("Couldn't create the posters table:", e)
 
+try:
+    ensure_americano_columns()
+except psycopg2.Error as e:
+    print("Couldn't add the Americano columns:", e)
+
+try:
+    ensure_kpf_results_table()
+except psycopg2.Error as e:
+    print("Couldn't create the KPF results table:", e)
+
 
 # ---------- public pages ----------
 KINDS = {"tournament": "tournaments", "americano": "americanos"}
@@ -396,7 +409,7 @@ def search():
         "WHERE p.player ILIKE %s "
         "ORDER BY lower(p.player), t.start_date DESC LIMIT 40", (like,))
     ranks = fetch_all(
-        "SELECT player, category, rank, points, tournaments FROM rankings "
+        f"SELECT player, category, rank, points, tournaments FROM ({OFFICIAL_RANKING}) r "
         "WHERE player ILIKE %s ORDER BY rank, player LIMIT 20", (like,))
     players = {}  # name -> {"name", "ranks", "plays"}, one entry per player
     for r in ranks:
@@ -503,12 +516,19 @@ def standing():
     cat = request.args.get("c", "men")
     if cat not in ("men", "women"):
         cat = "men"
+    live_tours = live_tournaments()
+    # while a KPF tournament is on, the live ranking is what people come to see
+    view = request.args.get("v", "live" if live_tours else "official")
+    if view == "live" and live_tours:
+        return render_template("standing.html", active="standing", cat=cat, view="live",
+                               rows=live_ranking(cat), live_tours=live_tours)
     rows = fetch_all(
-        "SELECT rank, player, tournaments, points, updated_on FROM rankings "
+        f"SELECT rank, player, tournaments, points, updated_on FROM ({OFFICIAL_RANKING}) r "
         "WHERE category = %s ORDER BY rank, player", (cat,))
     updated = max((r["updated_on"] for r in rows), default=None)
     return render_template("standing.html", active="standing", cat=cat,
-                           rows=rows, updated=updated)
+                           rows=rows, updated=updated, view="official",
+                           live_tours=live_tours)
 
 
 @app.route("/results/<int:tid>")
@@ -564,8 +584,17 @@ def results_level(tour, lid):
                            podium=final_podium(final))
 
 
-RULES_AM = ("Americano · partners change every round · every point your team "
-            "wins counts for you · ranked by total points")
+def americano_rules(tour):
+    team = tour.get("am_mode") == "team"
+    parts = ["Team Americano" if team else "Americano",
+             "partners stay together" if team else "partners change every round"]
+    if tour.get("am_points"):
+        parts.append(f"{tour['am_points']} points per match")
+    if tour.get("am_courts"):
+        parts.append(f"{tour['am_courts']} court{'s' if tour['am_courts'] > 1 else ''}")
+    parts += ["serve changes every 4 points",
+              "ranked by total points, then wins, then point difference"]
+    return " · ".join(parts)
 
 
 def americano_view(tour):
@@ -586,34 +615,22 @@ def americano_view(tour):
     current = next((l for l in levels if l["id"] == level_id), None)
 
     board, rounds = [], []
+    team = tour.get("am_mode") == "team"
     if current:
-        board = fetch_all(
-            "SELECT p.id, p.name, count(m.id) AS played, "
-            "COALESCE(sum(CASE WHEN p.id IN (m.a1, m.a2) THEN m.score_a "
-            "                  ELSE m.score_b END), 0) AS points, "
-            "count(*) FILTER (WHERE (p.id IN (m.a1, m.a2) AND m.score_a > m.score_b) "
-            "   OR (p.id IN (m.b1, m.b2) AND m.score_b > m.score_a)) AS wins "
-            "FROM americano_players p "
-            "LEFT JOIN americano_matches m ON m.level_id = p.level_id "
-            "  AND p.id IN (m.a1, m.a2, m.b1, m.b2) AND m.score_a IS NOT NULL "
-            "WHERE p.level_id = %s GROUP BY p.id, p.name "
-            "ORDER BY points DESC, wins DESC, p.name", (current["id"],))
-        last_pts, last_rank = None, 0
-        for i, r in enumerate(board, 1):      # equal points share a rank
-            if r["points"] != last_pts:
-                last_rank, last_pts = i, r["points"]
-            r["rank"] = last_rank
-
+        players = fetch_all("SELECT * FROM americano_players WHERE level_id = %s",
+                            (current["id"],))
+        matches = fetch_all("SELECT * FROM americano_match_details WHERE level_id = %s "
+                            "ORDER BY round_no, id", (current["id"],))
+        board = leaderboard(players, matches, team)
         by_round = {}
-        for m in fetch_all(
-                "SELECT * FROM americano_match_details WHERE level_id = %s "
-                "ORDER BY round_no, court, id", (current["id"],)):
+        for m in matches:
             by_round.setdefault(m["round_no"], []).append(m)
         rounds = list(by_round.items())
 
     return render_template("americano.html", active="home", tour=tour,
                            levels=levels, current=current, view=view,
-                           board=board, rounds=rounds, rules=RULES_AM)
+                           board=board, rounds=rounds, rules=americano_rules(tour),
+                           team=team)
 
 
 KPF_TITLES = {"R32": "Round of 32", "R16": "Round of 16", "QF": "Quarter-finals",
@@ -880,6 +897,7 @@ def profile_ranking_remove():
 REG_FIELDS = ("full_name", "contact", "tshirt_size", "level_name",
               "partner_name", "partner_contact", "partner_tshirt_size",
               "payment_ref")
+PARTNER_FIELDS = ("partner_name", "partner_contact", "partner_tshirt_size")
 
 
 def level_names(tid):
@@ -898,14 +916,20 @@ def popup_register(tid):
     form = {k: " ".join(request.form.get(k, "").split())[:120] for k in REG_FIELDS}
     if request.method == "GET" and session.get("user"):
         form["full_name"] = session["user"]
+    # partners change every round in an individual Americano
+    partner_optional = tour["kind"] == "americano" and tour.get("am_mode") != "team"
     ctx = dict(tour=tour, levels=levels, sizes=TSHIRT_SIZES, form=form,
-               errors=[], done=False)
+               errors=[], done=False, partner_optional=partner_optional)
     if request.method == "GET" or not registration_open(tour):
         return render_template("popup_register.html", **ctx)
 
     errors = []
-    if not all(form.values()):
+    alone = partner_optional and not any(form[k] for k in PARTNER_FIELDS)
+    if not all(v for k, v in form.items() if k not in PARTNER_FIELDS):
         errors.append("Please fill in every field.")
+    elif not alone and not all(form[k] for k in PARTNER_FIELDS):
+        errors.append("Fill in all of your friend's details, or leave them all empty."
+                      if partner_optional else "Please fill in every field.")
     if form["level_name"] and form["level_name"] not in levels:
         errors.append("Choose a level from the list.")
     for k in ("tshirt_size", "partner_tshirt_size"):

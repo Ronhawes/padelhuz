@@ -1,6 +1,6 @@
-{% macro select(name, options, placeholder) %}
-<select name="{{ name }}" required>
-  <option value="" disabled {{ 'selected' if not form[name] }}>{{ placeholder }}</option>
+{% macro select(name, options, placeholder, optional=false) %}
+<select name="{{ name }}"{{ '' if optional else ' required' }}>
+  <option value=""{{ '' if optional else ' disabled' }} {{ 'selected' if not form[name] }}>{{ placeholder }}</option>
   {% for o in options %}<option {{ 'selected' if form[name] == o }}>{{ o }}</option>{% endfor %}
 </select>
 {% endmacro %}
@@ -13,7 +13,7 @@
   <div class="reg-done">
     <i class="fa-solid fa-circle-check"></i>
     <h3>You're registered!</h3>
-    <p>{{ form.full_name }} &amp; {{ form.partner_name }} · {{ form.level_name }}</p>
+    <p>{{ form.full_name }}{% if form.partner_name %} &amp; {{ form.partner_name }}{% endif %} · {{ form.level_name }}</p>
     <p class="muted">We'll check your payment and contact you on {{ form.contact }} if anything is missing.</p>
   </div>
 {% elif not registration_open(tour) %}
@@ -36,11 +36,13 @@
       <label class="full">Level playing{{ select('level_name', levels, 'Choose a level') }}</label>
     </div>
 
-    <h3>Your partner</h3>
+    {% set who = "Friend's" if partner_optional else "Partner's" %}
+    <h3>{{ 'Bringing a friend? (optional)' if partner_optional else 'Your partner' }}</h3>
+    {% if partner_optional %}<p class="muted">You can register alone: partners change every round.</p>{% endif %}
     <div class="reg-grid">
-      <label class="full">Partner's name<input name="partner_name" value="{{ form.partner_name }}" maxlength="120" required></label>
-      <label>Partner's contact<input name="partner_contact" type="tel" value="{{ form.partner_contact }}" placeholder="0712 345 678" required></label>
-      <label>Partner's T-shirt size{{ select('partner_tshirt_size', sizes, 'Choose size') }}</label>
+      <label class="full">{{ who }} name<input name="partner_name" value="{{ form.partner_name }}" maxlength="120"{{ '' if partner_optional else ' required' }}></label>
+      <label>{{ who }} contact<input name="partner_contact" type="tel" value="{{ form.partner_contact }}" placeholder="0712 345 678"{{ '' if partner_optional else ' required' }}></label>
+      <label>{{ who }} T-shirt size{{ select('partner_tshirt_size', sizes, 'Choose size', partner_optional) }}</label>
     </div>
 
     <h3>Payment</h3>

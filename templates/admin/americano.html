@@ -1,0 +1,137 @@
+{% extends "admin/base.html" %}
+{% from "admin/_macros.html" import csrf %}
+{% block title %}{{ info.name }}{% endblock %}
+{% block content %}
+<a class="crumb" href="{{ url_for('admin.tour', tid=info.tid) }}"><i class="fa-solid fa-arrow-left"></i>{{ info.tname }}</a>
+<div class="head">
+  <h1>{{ info.name }}</h1>
+  <div class="row">
+    <a class="btn" href="{{ url_for('tournament', tid=info.tid, l=info.id) }}" target="_blank" rel="noopener"><i class="fa-solid fa-ranking-star"></i>Leaderboard</a>
+    {% if rounds %}
+    <form method="post" action="{{ url_for('admin.americano_reset', lid=info.id) }}" data-confirm="Delete all rounds for this category?">
+      {{ csrf(csrf_token()) }}<button class="btn danger"><i class="fa-solid fa-rotate-left"></i>Reset rounds</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+{% if not rounds and players|length >= 4 %}
+<form class="panel" method="post" action="{{ url_for('admin.americano_draw', lid=info.id) }}">
+  {{ csrf(csrf_token()) }}
+  <h2>Make rounds</h2>
+  <div class="row">
+    <label class="row">Courts <input type="number" name="courts" min="1" max="{{ max_courts }}" value="{{ courts }}" required style="width: 80px"></label>
+    <label class="row">Rounds <input type="number" name="rounds" min="1" max="{{ max_rounds }}" value="{{ default_rounds }}" required style="width: 80px"></label>
+    <button class="btn primary"><i class="fa-solid fa-shuffle"></i>Make rounds</button>
+  </div>
+  <p class="muted" style="margin: 12px 0 0">{% if info.am_players and players|length < info.am_players %}Only {{ players|length }} of {{ info.am_players }} players have been added. {% endif %}{% if team %}Teams meet each other once before any repeat, which takes {{ default_rounds }} rounds on {{ courts }} court(s) (up to {{ max_rounds }} allowed).{% else %}With {{ default_rounds }} rounds on {{ courts }} court(s) everyone plays the same number of matches.{% endif %}</p>
+</form>
+{% endif %}
+
+{% if rounds %}
+<div class="panel">
+  <h2>Leaderboard</h2>
+  <div class="scroll"><table id="board">
+    <tr><th>#</th><th>{{ 'Team' if team else 'Player' }}</th><th>Played</th><th>Won</th><th>+/-</th><th>Points</th></tr>
+    {% for r in board %}
+    <tr><td>{{ r.rank }}</td><td>{{ r.name }}</td><td>{{ r.played }}</td><td>{{ r.wins }}</td><td>{{ '%+d' % r.diff if r.diff else 0 }}</td><td><strong>{{ r.points }}</strong></td></tr>
+    {% endfor %}
+  </table></div>
+</div>
+<div class="panel">
+  <h2>Rounds and scores</h2>
+  <p class="muted">{% if info.am_points %}Each match is {{ info.am_points }} points: type one team's points and the other fills in.{% else %}Enter the points each team won, e.g. 14 and 10.{% endif %} The leaderboard updates when you save. Clear both boxes to remove a score.</p>
+  <div class="scroll"><table>
+    {% for rn, items in rounds %}
+    <tr><th colspan="3">Round {{ rn }}</th></tr>
+    {% for m in items %}
+    <tr id="m{{ m.id }}">
+      <td>{{ m.court or '' }}</td>
+      <td style="min-width: 220px">{{ m.a1_name }} / {{ m.a2_name }} <small>vs</small> {{ m.b1_name }} / {{ m.b2_name }}</td>
+      <td>
+        <form method="post" class="row score" style="flex-wrap: nowrap" action="{{ url_for('admin.americano_score', mid=m.id) }}">
+          {{ csrf(csrf_token()) }}
+          <input name="score_a" value="{{ m.score_a if m.score_a is not none }}" inputmode="numeric" maxlength="3" aria-label="Points for {{ m.a1_name }} / {{ m.a2_name }}" style="width: 64px">
+          <span>-</span>
+          <input name="score_b" value="{{ m.score_b if m.score_b is not none }}" inputmode="numeric" maxlength="3" aria-label="Points for {{ m.b1_name }} / {{ m.b2_name }}" style="width: 64px">
+          <button class="btn">Save</button>
+          <span class="state" role="status">{% if m.score_a is not none %}<span class="tag live">Finished</span>{% endif %}</span>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+    {% endfor %}
+  </table></div>
+</div>
+{% endif %}
+
+<div class="panel">
+  <h2>Players ({{ players|length }}{% if info.am_players %} of {{ info.am_players }}{% endif %})</h2>
+  {% if players %}
+  <div class="scroll"><table>
+    {% for p in players %}
+    <tr>
+      {% if team %}<td style="white-space: nowrap">Team {{ p.team_no }}</td>{% endif %}
+      <td style="min-width: 180px"><input form="p{{ p.id }}" name="name" maxlength="80" required value="{{ p.name }}" aria-label="Player name"></td>
+      <td class="end"><div class="row" style="flex-wrap: nowrap">
+        <form id="p{{ p.id }}" method="post" action="{{ url_for('admin.americano_player_edit', pid=p.id) }}">{{ csrf(csrf_token()) }}<button class="btn">Save</button></form>
+        {% if not rounds %}
+        <form method="post" action="{{ url_for('admin.americano_player_delete', pid=p.id) }}" data-confirm="{{ 'Remove this team (both players)?' if team else 'Remove this player?' }}">{{ csrf(csrf_token()) }}<button class="btn danger">Remove</button></form>
+        {% endif %}
+      </div></td>
+    </tr>
+    {% endfor %}
+  </table></div>
+  {% else %}<p class="muted">No players yet. Add at least 4 to make rounds.</p>{% endif %}
+  {% if rounds %}<p class="muted" style="margin: 14px 0 0">The rounds exist, so you can rename players but not add or remove them.</p>{% endif %}
+</div>
+
+{% if not rounds %}
+<form class="panel" method="post" action="{{ url_for('admin.americano_players_add', lid=info.id) }}">
+  {{ csrf(csrf_token()) }}
+  <h2>Add players</h2>
+  <label for="players" class="muted">{% if team %}One team per line: <code>Player 1 / Player 2</code>{% else %}One name per line{% endif %}</label>
+  <textarea id="players" name="players" rows="6" required style="margin: 8px 0 12px" placeholder="{{ 'Ronnie M / Amina O' if team else 'Ronnie M' }}&#10;{{ 'John K / Peter W' if team else 'Amina O' }}"></textarea>
+  <button class="btn primary">Add players</button>
+</form>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  const total = {{ info.am_points or 0 }};
+  let queue = Promise.resolve();      // one save at a time, in order
+  document.querySelectorAll('form.score').forEach(form => {
+    const a = form.elements.score_a, b = form.elements.score_b;
+    const state = form.querySelector('.state'), btn = form.querySelector('button');
+    if (total) [[a, b], [b, a]].forEach(([from, to]) => from.addEventListener('input', () => {
+      const n = from.value.trim();
+      if (!n) to.value = '';
+      else if (/^\d+$/.test(n) && +n <= total) to.value = total - n;
+    }));
+    form.addEventListener('submit', e => {
+      e.preventDefault();
+      const data = new FormData(form);
+      btn.disabled = true;
+      state.textContent = 'Saving…';
+      queue = queue.then(async () => {
+        try {
+          const r = await fetch(form.action, {method: 'POST', body: new URLSearchParams(data)});
+          const page = new DOMParser().parseFromString(await r.text(), 'text/html');
+          const board = page.getElementById('board');
+          if (!r.ok || !board) throw 0;
+          document.getElementById('board').innerHTML = board.innerHTML;
+          const row = page.getElementById(form.closest('tr').id);
+          state.innerHTML = row ? row.querySelector('.state').innerHTML : '';
+          const err = page.querySelector('.flash.error');
+          if (err) state.append(' ' + err.textContent.trim());
+        } catch (_) {
+          state.textContent = 'Not confirmed. Reload the page to check this score.';
+        }
+        btn.disabled = false;
+      });
+    });
+  });
+})();
+</script>
+{% endblock %}
